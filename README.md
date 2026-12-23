@@ -1,0 +1,86 @@
+# DevPort
+
+用一个 Go 程序管理 Docker 开发工作区。开发者通过中文控制台、CLI 或 REST API 创建环境，进入浏览器终端、SSH 或 DeepSeek Harness。团队管理员可以设置组织、角色、配额、调度和审计。
+
+![DevPort 中文工作区控制台](docs/images/workspaces.png)
+
+DevPort 是参考 Coder 工作区使用方式独立编写的项目。它直接调用 Docker Engine API，默认使用 SQLite，内嵌前端和容器转发程序。本项目与 Coder 官方无关，使用自己的 API、模板、数据库和访问协议。功能覆盖和差异见 [企业功能说明](docs/enterprise.md)。
+
+## 在本机运行
+
+需要 Linux 或 WSL2、Go 1.26 及以上、C 编译器、Make、gzip 和一个可访问的 Linux Docker Engine。构建使用 CGO 编译 SQLite。首次构建需要下载 Go 模块或预置模块缓存。运行时无需 Node.js、Terraform、外部 PostgreSQL 或公共 CDN。
+
+```sh
+git clone https://github.com/tolatolatop/devport.git
+cd devport
+make build
+./bin/devport serve
+```
+
+1. 访问 [http://127.0.0.1:3170](http://127.0.0.1:3170)。请按原样使用主机名和端口。
+2. 首次启动会创建 `admin`。在本机另开终端，用 `cat data/admin_password` 读取初始密码。也可以在首次启动前通过 `DP_ADMIN_PASSWORD` 提供 12–72 字节的密码。已有数据库不会重置密码。
+3. 登录后在「个人设置」更改密码，妥善保管或清理初始密码文件。新建工作区时选择本机已有镜像的模板。
+4. 点击「终端」进入容器。使用 DSH 模板时点击「打开应用」，平台在服务端完成 DSH 原生登录，浏览器地址不包含 DSH 启动令牌。
+
+**请用 `make build` 编译。** 构建过程先生成静态 Linux 转发程序，再将其压缩并嵌入主程序。直接从干净源码执行 `go build .` 会缺少该资源。
+
+| 内置模板 | 本地镜像 | 默认资源 | 持久化 |
+| --- | --- | --- | --- |
+| `alpine` | `alpine:latest` | 1 核、512 MB | `/workspace` |
+| `dsh-test` | `runzhliu/deepseek-harness:0.2.1-rc.2-r1` | 2 核、4096 MB | `/workspace` 和 `/home/node/.dsh` |
+
+平台不会自动拉取镜像。可先用 `docker image inspect alpine:latest` 确认，或用 `docker load -i image.tar` 从离线包导入。可联网的机器也可以手动运行 `docker pull alpine:latest`。镜像由各自发布方提供。生产模板建议锁定镜像摘要。
+
+默认网络为 `none`，容器内的服务通过 Docker exec 通道访问。需要访问模型、代码仓库或包源时，请先确认网络策略，在模板里显式开启桥接网络并升级工作区。模型服务、推理额度和 API 密钥需要自行配置。
+
+## 命令行
+
+```sh
+./bin/devport login admin
+./bin/devport create sandbox alpine
+./bin/devport list
+./bin/devport exec sandbox 'pwd && id'
+./bin/devport shell sandbox
+./bin/devport stop sandbox
+./bin/devport start sandbox
+./bin/devport show sandbox
+```
+
+`stop` 删除计算容器并保留命名卷。`start` 根据模板重建容器，卷以外的文件会丢失。`delete` 还会永久删除该工作区的卷，需要提供 `--confirm 工作区名`。退出控制面会保留已启动的工作区，策略调度需要运行中的构建进程。
+
+连接 OpenSSH 可以使用下列命令。先将 `bin` 加入 `PATH`，并完成 DevPort CLI 登录。
+
+```sh
+export PATH="$PWD/bin:$PATH"
+ssh -o 'ProxyCommand=devport ssh-stdio %h' sandbox
+```
+
+可用 `DP_URL`、`DP_ORG`、`DP_TOKEN` 或 `DP_CLI_CONFIG` 切换站点、组织和登录凭据。`devport --help` 列出可用命令。CLI 默认将会话保存至用户配置目录下的 `devport/session.json`。
+
+## 适用范围
+
+- 个人和小团队可在一台 Docker 主机上离线使用 SQLite 版本。
+- 团队可以切换到 PostgreSQL，分开部署 API、构建进程与应用代理，使用 OIDC、SCIM 用户接口、服务账号、多组织角色、组权限、审计和资源配额。
+- 模板支持命令行、DSH、自定义 Web 服务、版本发布、预构建和强制更新。浏览器应用按工作区和端口分配独立域名。
+- 运行控制面需要访问 Docker 守护进程。请只在可信管理主机运行，为不互信的租户安排独立 Docker 节点和隔离边界。请勿直接暴露默认 HTTP 配置。
+
+## 测试与性能
+
+```sh
+make test
+make check
+make integration
+make postgres-test
+make benchmark
+```
+
+真实集成测试需要上述本地镜像和 `postgres:17-alpine`。浏览器和分离进程验收见 [验证与基准](docs/validation.md)。本机在空工作区、登录后单连接查询的三轮测试中，使用 PostgreSQL 的 DevPort 请求中位延迟约 1.41 ms，默认 SQLite 约 0.33 ms。平台负载、接口内容和宿主环境都会影响结果。
+
+## 文档
+
+- [部署、配置和备份](docs/operations.md)
+- [企业功能、角色与边界](docs/enterprise.md)
+- [REST API 与示例](docs/api.md)
+- [验证与基准](docs/validation.md)
+- [登录页](docs/images/login.png) · [手机视图](docs/images/mobile.png)
+- [第三方组件与许可](THIRD_PARTY.md)

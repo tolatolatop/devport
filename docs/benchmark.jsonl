@@ -1,0 +1,9 @@
+{"case": "coder", "size_mib": 339.21, "startup_s": 4.358, "rss_idle_mib": 386.25, "rss_after_mib": 454.75, "count": 120, "median_ms": 8.8294, "p95_ms": 12.0309}
+{"case": "devportpg", "size_mib": 13.97, "startup_s": 0.187, "rss_idle_mib": 14.12, "rss_after_mib": 15.88, "count": 120, "median_ms": 1.4056, "p95_ms": 1.8584}
+{"case": "devport", "size_mib": 13.97, "startup_s": 0.157, "rss_idle_mib": 15.88, "rss_after_mib": 16.88, "count": 120, "median_ms": 0.3303, "p95_ms": 0.4115}
+{"case": "coder", "size_mib": 339.21, "startup_s": 4.33, "rss_idle_mib": 388.88, "rss_after_mib": 456.0, "count": 120, "median_ms": 8.9042, "p95_ms": 10.9136}
+{"case": "devportpg", "size_mib": 13.97, "startup_s": 0.156, "rss_idle_mib": 14.5, "rss_after_mib": 16.5, "count": 120, "median_ms": 1.5333, "p95_ms": 1.8574}
+{"case": "devport", "size_mib": 13.97, "startup_s": 0.124, "rss_idle_mib": 16.0, "rss_after_mib": 18.0, "count": 120, "median_ms": 0.3475, "p95_ms": 0.7314}
+{"case": "coder", "size_mib": 339.21, "startup_s": 4.195, "rss_idle_mib": 386.97, "rss_after_mib": 455.72, "count": 120, "median_ms": 9.0807, "p95_ms": 10.0657}
+{"case": "devportpg", "size_mib": 13.97, "startup_s": 0.155, "rss_idle_mib": 14.12, "rss_after_mib": 16.25, "count": 120, "median_ms": 1.3923, "p95_ms": 1.7402}
+{"case": "devport", "size_mib": 13.97, "startup_s": 0.124, "rss_idle_mib": 16.12, "rss_after_mib": 17.88, "count": 120, "median_ms": 0.3321, "p95_ms": 0.5939}

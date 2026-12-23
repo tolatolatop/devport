@@ -1,0 +1,64 @@
+# 验证与性能
+
+## 功能验证
+
+本次在 Linux x86-64 / WSL2、Go 1.27.5、Docker Engine 29.5.3 上执行。测试库、账号、容器和卷独立于已有部署。
+
+| 入口 | 实际验证 |
+| --- | --- |
+| `make check` | Go vet、竞态检测、登录与撤销、越权拒绝、跨组织隔离、组配额、调度与保留期、批量回滚、服务账号、SCIM 和应用票据 |
+| `make integration` | 本地 DSH 镜像、容器就绪、无会话 401、DSH 原生登录 303、认证 HTML 200、重建后双卷持久化、临时资源删除 |
+| `make postgres-test` | 全新 PostgreSQL 17 上两个独立数据库连接池共享会话、配额、构建租约和租约恢复。结束后停止临时数据库 |
+| `make browser-test` | Chromium 登录、角色和组、策略、创建 DSH、终端输入与断开、应用独立 Cookie、WebSocket 数据帧、默认项目、SSH、持久化、手机布局、Alpine、批量停止与清理 |
+| `DP_TEST_SPLIT=1 make browser-test` | 同一台主机上 API、构建进程和应用代理分开运行，通过同一测试库协作 |
+
+`go test ./...` 包含本地模拟 OIDC 提供方的签名和 PKCE 验证、一次性回调、组织角色变动、Git OAuth 加密存储与隔离，以及本地临时 HTTPS Git 仓库的克隆测试。需要系统 Git 和 `git-http-backend` 才会执行最后一项。
+
+浏览器测试依赖 Node.js 20 以上、Playwright Core 和 Chromium。服务端本身无需这些工具。以下示例使用独立的依赖目录。
+
+```sh
+npm install --prefix /tmp/devport-browser --ignore-scripts playwright-core@1.66.1
+export NODE_PATH=/tmp/devport-browser/node_modules
+export CHROMIUM_PATH=/path/to/chromium
+make browser-test
+DP_TEST_SPLIT=1 make browser-test
+```
+
+测试会使用本机 Docker，预先准备 `alpine:latest` 和 README 中列出的 DSH 镜像。PostgreSQL 测试另需 `openssl` 和 `postgres:17-alpine`。如因异常退出而未清理完，脚本会保留并提示独立的数据目录。请核对测试部署 ID 后再清理，切勿按通用名前缀批量删除主机资源。
+
+## 控制面基准
+
+三轮各自使用新目录和空数据库，每种配置有 1 个本地账号、0 个工作区。每轮先建立登录会话，复用一个 HTTP/1.1 连接预热 12 次，随后顺序请求工作区列表 120 次。每轮分别计算中位数和第 95 百分位，下表再取三轮指标的中位数。内存是进程 `VmRSS`，不包含 PostgreSQL、Docker、浏览器及工作区。空闲值在预热后约一秒采样。启动耗时从创建进程计到首次 `/healthz` 成功，包含新库初始化，不含拉取镜像、创建数据库容器、首次登录和构建工作区。
+
+| 配置 | 二进制 MiB | 冷启动秒 | 预热后 RSS MiB | 请求后 RSS MiB | p50 ms | p95 ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Coder v2.39.7 + PostgreSQL 17 | 339.21 | 4.33 | 386.97 | 455.72 | 8.90 | 10.91 |
+| DevPort + PostgreSQL 17 | 13.97 | 0.156 | 14.12 | 16.25 | 1.41 | 1.86 |
+| DevPort + SQLite | 13.97 | 0.124 | 16.00 | 17.88 | 0.33 | 0.59 |
+
+[逐轮原始结果](benchmark.jsonl) 包括每项的采样数。展示数值来自开发阶段的实测构建，后续代码和静态资源变化会影响文件大小与计时。
+
+两边都使用 3 个构建执行器，Coder 禁用遥测、更新检查、默认 GitHub、STUN 和直连。测试使用本机回环 HTTP、同一版本的 PostgreSQL 和各自的独立库。Coder 使用 `GET /api/v2/workspaces`，DevPort 使用 `GET /api/workspaces`。两者返回结构、功能和启动过程有差异。结果仅代表这些条件下的开销，不能推断任意并发、复杂查询、远程网络和模型推理的性能。
+
+复现时可直接指定自备的 Coder v2.39.7 可执行文件。脚本启动独立的临时实例，使用空的 HOME 和本地数据库，绑定随机回环端口。它不需要现有 Coder 的口令、登录会话和数据库地址。
+
+```sh
+make build
+python3 scripts/benchmark.py --rounds 3
+python3 scripts/benchmark.py --postgres --rounds 3
+python3 scripts/benchmark.py --coder /path/to/coder --rounds 3
+```
+
+## 工作区列表查询
+
+`benchmark_test.go` 在同一 SQLite 组织插入 1,000 个工作区，请求用户拥有其中 4 个，并获准查看另外 2 个。对照路径全量反序列化后执行权限判断。索引路径先按所有者与共享索引筛选，再执行相同权限判断。两者均验证恰好返回 6 个。
+
+```sh
+go test -run '^$' -bench WorkspaceVisibility -benchmem -benchtime 1s -count=2 .
+```
+
+在本次两轮进程内微基准中，全量过滤为 2.86–2.97 ms，索引筛选为 26.1–26.2 µs。含鉴权和 JSON 响应的处理器为 52.4–53.1 µs，不包含 TCP 延迟。该项只比较 DevPort 内部实现。
+
+## 未覆盖的场景
+
+多主机故障演练、真实公司 IdP / SCIM、外部 Git SaaS、TLS 负载均衡、异地 Docker 集群、长期压力及外部模型推理均需在目标环境另行验证。测试没有读取已有部署的用户或工作区内容。
