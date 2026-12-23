@@ -4,9 +4,10 @@ RELAY := internal/engine/assets/relay.gz
 .PHONY: all build test check run integration clean
 all: build
 
-$(RELAY): $(wildcard cmd/relay/*.go) go.mod go.sum
+$(RELAY): $(wildcard cmd/relay/*.go) go.mod go.sum Makefile
 	@mkdir -p internal/engine/assets
-	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO) build -trimpath -ldflags="-s -w" -o $@.bin ./cmd/relay
+	# Only the outer binary should carry the checkout's Git revision.
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO) build -buildvcs=false -trimpath -ldflags="-s -w" -o $@.bin ./cmd/relay
 	gzip -cn9 $@.bin >$@.tmp && mv $@.tmp $@
 	rm -f $@.bin
 
