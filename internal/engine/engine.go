@@ -52,7 +52,7 @@ func New(instance, endpoint, certDir string) (*Engine, error) {
 	case strings.HasPrefix(endpoint, "unix://"):
 		path := strings.TrimPrefix(endpoint, "unix://")
 		if !filepath.IsAbs(path) {
-			return nil, errors.New("Docker socket path must be absolute")
+			return nil, errors.New("expected an absolute Docker socket path")
 		}
 		e.dial = func(ctx context.Context) (net.Conn, error) { return d.DialContext(ctx, "unix", path) }
 	case strings.HasPrefix(endpoint, "https://"):
@@ -82,8 +82,8 @@ func New(instance, endpoint, certDir string) (*Engine, error) {
 	return e, nil
 }
 
-var ErrNotFound = errors.New("Docker 资源不存在")
-var ErrForeign = errors.New("Docker 资源归属不匹配，已中止操作")
+var ErrNotFound = errors.New("未找到 Docker 资源")
+var ErrForeign = errors.New("目标 Docker 资源归属不匹配，已中止操作")
 var ErrMissingImage = errors.New("本地缺少指定镜像，请先在相应 Docker 节点导入")
 
 func (e *Engine) request(ctx context.Context, method, path string, in, out any) error {
@@ -115,7 +115,7 @@ func (e *Engine) request(ctx context.Context, method, path string, in, out any) 
 		return ErrNotFound
 	}
 	if res.StatusCode >= 400 {
-		return fmt.Errorf("Docker %s %s: %s", method, strings.Split(path, "?")[0], res.Status)
+		return fmt.Errorf("请求 Docker 失败 %s %s (%s)", method, strings.Split(path, "?")[0], res.Status)
 	}
 	if out == nil {
 		_, err = io.Copy(io.Discard, io.LimitReader(res.Body, 2<<20))

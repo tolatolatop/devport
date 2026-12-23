@@ -13,3 +13,6 @@ done
 addr=$(docker port "$container" 5432/tcp | head -1)
 export DP_TEST_DATABASE_URL="postgres://postgres:$POSTGRES_PASSWORD@$addr/devport_test?sslmode=disable"
 "${GO:-go}" test -v -count=1 -run '^TestPostgresReplicas$' .
+if [[ "${DP_TEST_BENCH:-0}" == 1 ]]; then
+  "${GO:-go}" test -run '^$' -bench '^BenchmarkAppAuthorization$' -benchmem -count=2 .
+fi

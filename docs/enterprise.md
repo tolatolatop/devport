@@ -6,11 +6,12 @@
 
 | 能力 | DevPort 实现 | 边界 |
 | --- | --- | --- |
-| 身份 | 用户名或邮箱登录、OIDC、组织与组及角色同步、SCIM 用户子集、个人令牌和服务账号 | 一个登录 IdP，多组声明映射。未实现完整 SCIM Groups、SAML 或独立 MFA |
+| 身份 | 用户名或邮箱登录、OIDC、组织与组及角色同步、SCIM 用户与组子集、个人令牌和服务账号 | 一个登录 IdP，多组声明映射。SCIM 组绑定默认组织。未实现 SAML 或独立 MFA |
 | 组织治理 | 多组织、内置及自定义角色、组、组附加配额、模板组限制、工作区共享、成员数上限 | 站点管理员可切换所有组织，角色权限按并集合并 |
 | 运维与成本 | 组织及个人配额、模板成本、CPU 和内存限制、并发预留、预构建池、批量操作、使用时长和 Prometheus | 成本为配置的整数单位，无云账单采集。批量原子性适用于任务提交，Docker 构建可分别失败 |
 | 调度 | 五段式 cron、空闲停止、最长运行时间、强制定时停止、模板工作日限制、组织静默时段、休眠和可选删除 | 按组织时区，约 15 秒检查一次。自动删除默认关闭 |
 | 访问 | 独立应用域名、HTTP 与 WebSocket、浏览器终端、SSH ProxyCommand、端口限制、仅浏览器策略 | 仅支持容器回环目标。SSH 主机通过平台身份验证，SFTP 需要镜像内提供服务端程序 |
+| 站内通知 | 构建就绪、失败、停止、休眠、删除和定时启动配额不足，分页查阅及标记已读 | 仅工作区所有者可在对应组织查阅，按工作区构建和事件类型去重，保留 30 天。未配置外部消息渠道 |
 | 审计 | 账号、组织、模板、工作区构建、应用访问、终端及 SSH 连接事件，审计查询和 JSON 导出 | 显式执行的命令正文需开启记录。交互式 PTY 默认只记连接起止，无按键录制、DSH 提示词拦截或完整会话录像 |
 | 外部集成 | 多个 Git OAuth2 服务、PKCE、加密的外部令牌、授权后克隆到个人工作区 | 需管理员配置和可信的可联网镜像。只提供按需 HTTPS 克隆 |
 | 部署 | SQLite、PostgreSQL、多副本调度、独立构建进程和代理、多个 mTLS Docker 区域、品牌名与公告 | 不内置 PostgreSQL 集群、全球中继网络、Terraform、Kubernetes 编排或任意外部工作区 Agent |
@@ -52,7 +53,46 @@ export DP_OIDC_RULES='[
 
 每个组织首个匹配规则决定直接角色，其他匹配规则只合并用户组。再次登录时取消已经不匹配的同步成员关系。没有规则时，自动注册的 OIDC 用户进入默认组织并取得开发者角色。同步在登录时进行，紧急停用请通过站点管理或 SCIM 触发。未匹配任何组织的用户可能处于已登录但未分配组织的状态。
 
-配置 `DP_SCIM_TOKEN` 会启用 Bearer 鉴权的 `/scim/v2/Users`。实现范围为 GET 搜索和读取、POST 创建、PATCH 单次替换布尔型 `active` 以及 DELETE 软停用。支持 `userName eq "name"` 过滤和 `startIndex`、`count` 分页。用户名应符合小写标识规则，必须提供邮箱。停用会撤销会话并停止其工作区。SCIM 不能修改站点已有的本地账号，返回值和错误并未覆盖完整 RFC 7644。
+### SCIM 目录同步
+
+设置 `DP_SCIM_TOKEN` 后使用专用的 Bearer 令牌访问 `/scim/v2`。普通用户及站点管理员的站内令牌均无法调用。接口实现了 [SCIM 2.0 协议](https://www.rfc-editor.org/rfc/rfc7644.html) 和[核心资源定义](https://www.rfc-editor.org/rfc/rfc7643.html) 的常用子集。要求生产部署采用 HTTPS，连接器使用 `application/scim+json` 或 `application/json`。
+
+| 资源 | 支持的操作 |
+| --- | --- |
+| `GET /scim/v2/ServiceProviderConfig` | 查询 PATCH、查找和分页支持 |
+| `/scim/v2/Users` | GET 列表、POST 预配。按 `userName`、`id`、`externalId` 做单条件 `eq` 筛选 |
+| `/scim/v2/Groups` | GET 列表、POST 创建。按 `displayName`、`id`、`externalId` 做单条件 `eq` 筛选 |
+| 上述集合加 `/{id}` | GET 读取、PUT 替换、PATCH 局部修改和 DELETE。创建成功返回 Location 和稳定的资源 ID |
+
+列表支持 `startIndex`（从 1 开始）和 `count`（默认 100，最多 1000），例如 `GET /scim/v2/Users?filter=userName%20eq%20%22alex%22`。每个 PATCH 最多 1000 条操作，整体请求上限 256 KiB。多条操作在同一个数据库事务里执行。暂不支持 Bulk、排序、ETag、嵌套组、密码写入或完整的 SCIM 过滤语法。
+
+预配用户时需要 `userName` 和邮箱。若 `userName` 本身是有效邮箱，可以省略 `emails`。符合本地标识规则的用户名可直接作为资源 ID，其他格式会自动分配一个本地 ID。修改 `userName` 不改变已有工作区归属。SCIM 预配不会创建本地登录密码。用户通过已验证的 OIDC 邮箱首次绑定身份，后续使用相同签发者与 subject 登录。无 OIDC 规则时自动加入默认组织，配置规则时先通过登录同步或管理接口建立组织成员关系。
+
+```json
+{
+  "userName": "alex",
+  "externalId": "hr-124",
+  "displayName": "Alex",
+  "emails": [{"value": "alex@example.org", "primary": true}],
+  "active": true
+}
+```
+
+用户的 PATCH 支持替换 `userName`、`displayName`、`externalId`、`emails` 和布尔型 `active`。邮箱变更会撤销该用户的会话。DELETE 为软停用，与设置 `active=false` 一样撤销会话并停止其工作区，已有数据保留。重新激活不会恢复旧会话。目录令牌不能接管已有本地用户。
+
+使用 `POST /scim/v2/Groups` 创建目录组，例如 `{"displayName":"工程组","members":[{"value":"alex"}]}`。成员值必须使用服务返回的用户 ID，且已是默认组织的 SCIM 成员。在控制台「成员与用户组」中为该组指定角色、额外配额，可将该组用于模板权限。只有目录接口能修改这类组的成员，目录本身不决定角色与配额。OIDC 声明请映射到本地组，避免多个来源修改同一组。用户移出默认组织后需要重新加入目录组。删除仍被模板引用的组会返回 409，应先调整模板权限。
+
+下例向组资源提交 PATCH，展示添加及移除两种成员操作。
+
+```json
+{
+  "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+  "Operations": [
+    {"op": "add", "path": "members", "value": [{"value": "sam"}]},
+    {"op": "remove", "path": "members[value eq \"alex\"]"}
+  ]
+}
+```
 
 ## Git OAuth
 

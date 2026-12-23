@@ -32,7 +32,7 @@ export function ago(ts) {
 }
 export const mem = (n) => (n >= 1024 ? `${+(n / 1024).toFixed(1)} GB` : `${n} MB`)
 export const logo = () =>
-  `<span class="brand"><img width="32" height="32" src="/icon.svg" alt="">${esc(S.public.brand)}</span>`
+  `<span class="brand"><img width="32" height="32" src="/icon.svg" alt=""><span>${esc(S.public.brand)}</span></span>`
 export const avatar = (name) => `<span class="avatar">${esc(name.slice(0, 2).toUpperCase())}</span>`
 export function btn(action, title, ico = '', style = '', id = '', tip = '') {
   return `<button type="button" data-action="${action}" data-id="${esc(id)}" class="btn ${style} ${title ? '' : 'square'}" ${tip ? `aria-label="${esc(tip)}" title="${esc(tip)}"` : ''}>${ico ? icon(ico, 17) : ''}${esc(title)}</button>`

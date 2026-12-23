@@ -112,6 +112,7 @@ func (a *App) build(parent context.Context, w Workspace) {
 			q.exec("DELETE FROM workspaces WHERE id=?", w.ID)
 			q.exec("DELETE FROM grants WHERE workspace=?", w.ID)
 			q.event(i, "workspace.deleted", w.ID, w.Name)
+			q.notify(current, "deleted")
 			return
 		case w.Status == "starting":
 			current.Status = "running"
@@ -134,6 +135,7 @@ func (a *App) build(parent context.Context, w Workspace) {
 		}
 		q.save(current)
 		q.event(i, "workspace."+current.Status, w.ID, current.Problem)
+		q.notify(current, current.Status)
 	})
 }
 func (a *App) awaitReady(ctx context.Context, e *engine.Engine, w Workspace) error {
@@ -228,6 +230,7 @@ func (a *App) maintain(ctx context.Context) {
 		q.exec("DELETE FROM grants WHERE expires<=?", ts)
 		q.exec("DELETE FROM sessions WHERE expires<=?", ts)
 		q.exec("DELETE FROM oidc_states WHERE expires<=?", ts)
+		q.exec("DELETE FROM notifications WHERE at_time<?", ts-30*86400)
 		for _, o := range objects[Organization](q, "SELECT data FROM orgs") {
 			running = append(running, a.schedule(q, o, time.Unix(ts, 0))...)
 		}
@@ -309,6 +312,7 @@ func (a *App) schedule(q query, o Organization, clock time.Time) []Workspace {
 		case "stopped":
 			if p.Dormant > 0 && ts-w.Changed >= int64(p.Dormant)*86400 {
 				q.transition(i, w, "dormant", "unused")
+				q.notify(*w, "dormant")
 				continue
 			}
 			day := p.local(clock).Weekday()
@@ -325,6 +329,7 @@ func (a *App) schedule(q query, o Organization, clock time.Time) []Workspace {
 			}
 			if msg := quota(o, list, *w, false); msg != "" {
 				q.event(i, "schedule.denied", w.ID, msg)
+				q.notify(*w, "quota")
 				continue
 			}
 			q.transition(i, w, "starting", "schedule")

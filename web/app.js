@@ -3,6 +3,8 @@ import {
   root,
   S,
   esc,
+  ago,
+  time,
   icon,
   api,
   btn,
@@ -147,6 +149,7 @@ function shell() {
       <div class="orgselect">${icon('building-2', 17)}${select('', 'org', orgs, S.org, 'id="orgpicker" aria-label="切换组织"')}${icon('chevron-down', 14)}</div>
       ${S.me.admin ? btn('new-org', '', 'plus', 'ghost neworg', '', '新建组织') : ''}
       <div class="spacer"></div>
+      ${btn('notifications', '', 'bell', 'ghost inbox' + (S.unread ? ' unread' : ''), '', S.unread ? '通知，有未读消息' : '通知')}
       ${btn('help', '', 'circle-help', 'ghost', '', '连接帮助')}
       <div class="profilebox">
       <button type="button" data-action="account" aria-label="账号菜单" class="account">${avatar(S.me.name)}<b>${esc(S.me.name)}</b>${icon('chevron-down', 15)}</button>
@@ -168,13 +171,14 @@ async function refresh(silent = false) {
   S.page = titles[page] ? page : 'workspaces'
   S.id = id
   try {
-    const [ctx, items] = await Promise.all([api('organization'), api('workspaces')])
+    const { context: ctx, workspaces: items, unread } = await api('dashboard')
     if (ticket !== generation) return
-    const same = JSON.stringify([S.context, S.items]) === JSON.stringify([ctx, items])
+    const same = S.unread === unread && JSON.stringify([S.context, S.items]) === JSON.stringify([ctx, items])
     Object.assign(S, {
       context: ctx,
       o: ctx.org,
       items,
+      unread,
       caps: ctx.permissions,
       budget: ctx.budget,
       admin: ctx.admin,
@@ -224,6 +228,40 @@ function poll() {
 }
 S.refresh = refresh
 S.init = init
+const noticeTypes = {
+  running: ['circle-check', '工作区已就绪'],
+  stopped: ['circle-stop', '工作区已停止'],
+  dormant: ['snowflake', '工作区已休眠'],
+  deleted: ['trash-2', '工作区及其数据卷已删除'],
+  error: ['circle-alert', '构建失败，请查看工作区详情'],
+  quota: ['clock', '配额不足，已跳过本次定时启动'],
+}
+async function notifications(before) {
+  const list = await api('notifications' + (before ? '?before=' + encodeURIComponent(before) : ''))
+  const rows = list
+    .map((n) => {
+      const [glyph, label] = noticeTypes[n.kind] || ['bell', '工作区状态已变化']
+      const link = S.items.some((w) => w.id === n.workspace)
+      return `<div class="inboxrow ${n.read ? '' : 'fresh'} ${esc(n.kind)}">
+      ${icon(glyph, 19)}
+      <div><b>${esc(n.name)}</b><small>${esc(label)}</small></div>
+      <time title="${esc(time(n.at))}">${esc(ago(n.at))}</time>
+      ${link ? btn('notice-workspace', '', 'chevron-right', 'ghost', n.workspace, '查看工作区') : ''}
+    </div>`
+    })
+    .join('')
+  const controls =
+    (before ? btn('notifications', '最新消息', 'arrow-left', 'ghost') : '') +
+    (list.length === 50 ? btn('notifications', '更早的消息', 'history', 'ghost', list.at(-1).id) : '') +
+    (!before && list.some((n) => !n.read)
+      ? btn('read-notices', '全部标为已读', 'check-check', 'ghost', list[0].id)
+      : '')
+  modal(
+    '通知',
+    `<div class="inboxbar"><small>保留近 30 天的工作区动态</small>${controls}</div>` +
+      (rows || '<div class="inboxempty">暂无通知</div>'),
+  )
+}
 function help() {
   modal(
     '连接工作区',
@@ -253,6 +291,18 @@ async function act(a, id, el) {
       return
     case 'help':
       help()
+      return
+    case 'notifications':
+      await notifications(id)
+      return
+    case 'read-notices':
+      await api('notifications/read', 'POST', { through: Number(id) })
+      close()
+      await refresh()
+      return
+    case 'notice-workspace':
+      close()
+      location.hash = 'workspaces/' + id
       return
     case 'account':
       $('#account-menu').toggleAttribute('hidden')

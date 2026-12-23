@@ -48,7 +48,6 @@ type App struct {
 	rateMu   sync.Mutex
 	failures map[string][]time.Time
 	hashes   chan struct{}
-	live     sync.Map
 	gateways sync.Map
 	requests atomic.Int64
 	ctx      context.Context
@@ -230,6 +229,7 @@ func (a *App) routes() {
 	a.adminRoutes()
 	a.enterpriseRoutes()
 	a.workspaceRoutes()
+	a.notificationRoutes()
 	a.accessRoutes()
 	a.metricsRoutes()
 	a.identityRoutes()

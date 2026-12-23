@@ -60,7 +60,7 @@ ssh -o 'ProxyCommand=devport ssh-stdio %h' sandbox
 ## 适用范围
 
 - 个人和小团队可在一台 Docker 主机上离线使用 SQLite 版本。
-- 团队可以切换到 PostgreSQL，分开部署 API、构建进程与应用代理，使用 OIDC、SCIM 用户接口、服务账号、多组织角色、组权限、审计和资源配额。
+- 团队可以切换到 PostgreSQL，分开部署 API、构建进程与应用代理，使用 OIDC、SCIM 用户与组同步、服务账号、多组织角色、组权限、审计和资源配额。
 - 模板支持命令行、DSH、自定义 Web 服务、版本发布、预构建和强制更新。浏览器应用按工作区和端口分配独立域名。
 - 运行控制面需要访问 Docker 守护进程。请只在可信管理主机运行，为不互信的租户安排独立 Docker 节点和隔离边界。请勿直接暴露默认 HTTP 配置。
 
@@ -74,7 +74,7 @@ make postgres-test
 make benchmark
 ```
 
-真实集成测试需要上述本地镜像和 `postgres:17-alpine`。浏览器和分离进程验收见 [验证与基准](docs/validation.md)。本机在空工作区、登录后单连接查询的三轮测试中，使用 PostgreSQL 的 DevPort 请求中位延迟约 1.41 ms，默认 SQLite 约 0.33 ms。平台负载、接口内容和宿主环境都会影响结果。
+真实集成测试需要上述本地镜像和 `postgres:17-alpine`。浏览器和分离进程验收见 [验证与基准](docs/validation.md)。本机在空工作区、登录后单连接查询的三轮测试中，使用 PostgreSQL 的 DevPort 请求中位延迟约 1.40 ms，默认 SQLite 约 0.35 ms。平台负载、接口内容和宿主环境都会影响结果。
 
 ## 文档
 
@@ -82,5 +82,5 @@ make benchmark
 - [企业功能、角色与边界](docs/enterprise.md)
 - [REST API 与示例](docs/api.md)
 - [验证与基准](docs/validation.md)
-- [登录页](docs/images/login.png) · [手机视图](docs/images/mobile.png)
+- [登录页](docs/images/login.png) · [手机视图](docs/images/mobile.png) · [工作区通知](docs/images/inbox.png)
 - [第三方组件与许可](THIRD_PARTY.md)

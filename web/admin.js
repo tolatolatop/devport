@@ -56,7 +56,7 @@ function memberPage() {
   )
   const groups = Object.entries(S.o.groups).map(([name, g]) =>
     row(
-      esc(name),
+      g.directory ? `${esc(g.directory)} ${tag('SCIM')}<small>${esc(name)}</small>` : esc(name),
       Object.values(S.o.members).filter((m) => m.groups?.includes(name)).length,
       esc(label(g.role) || '—'),
       '+' + g.bonus,
@@ -272,12 +272,16 @@ export async function adminPage(key) {
 
 function memberForm(name) {
   const m = S.o.members[name] || { role: 'developer' }
-  const groups = Object.keys(S.o.groups)
+  const groups = Object.keys(S.o.groups).filter((g) => !S.o.groups[g].directory)
+  const managed = (m.groups || []).filter((g) => S.o.groups[g]?.directory)
   modal(
     name ? '编辑成员' : '添加已有用户',
     field('用户名', 'name', name, 'text', slug + (name ? ' readonly' : '')) +
       select('角色', 'role', roles(), m.role) +
       num('个人配额', 'budget', m.budget || 0, 0, 1000000, '0 继承组织的默认个人配额') +
+      (managed.length
+        ? '<h3>目录组 · SCIM 同步</h3>' + managed.map((g) => tag(S.o.groups[g].directory)).join(' ')
+        : '') +
       (groups.length
         ? '<h3>用户组</h3>' + groups.map((g) => check(g, 'g_' + g, m.groups?.includes(g))).join('')
         : '') +
@@ -286,7 +290,7 @@ function memberForm(name) {
       await api('members/' + v.name, 'PUT', {
         role: v.role,
         budget: v.budget,
-        groups: groups.filter((g) => v['g_' + g]),
+        groups: [...managed, ...groups.filter((g) => v['g_' + g])],
       })
       toast('成员已保存')
     },
@@ -304,7 +308,9 @@ function accessForm(name, group) {
       (group
         ? select('附加角色', 'role', { '': '无', ...names }, g.role) + num('额外配额', 'bonus', g.bonus || 0)
         : S.context.available.map((p) => check(permissions[p], p, perms.includes(p))).join('')) +
-      (name ? btn(group ? 'group-remove' : 'role-remove', '删除', 'trash-2', 'ghost red', name) : ''),
+      (name && !(group && g.directory)
+        ? btn(group ? 'group-remove' : 'role-remove', '删除', 'trash-2', 'ghost red', name)
+        : ''),
     async (v) => {
       await api(
         key + '/' + v.name,

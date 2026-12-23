@@ -124,16 +124,22 @@ func (a *App) exchange(rw http.ResponseWriter, r *http.Request, id string, port 
 	http.Redirect(rw, r, "/", http.StatusSeeOther)
 }
 func (q query) appIdentity(hash, id string, port int, ip string) (Identity, Workspace, bool) {
-	var session, org string
-	if !q.one("SELECT g.session_id,w.org FROM grants g JOIN workspaces w ON w.id=g.workspace WHERE g.token=? AND g.workspace=? AND g.port=? AND g.kind='app' AND g.expires>?", hash, id, port, now()).into(&session, &org) {
+	// A single snapshot keeps grants, session revocation, organization policy
+	// and the current workspace build consistent on every proxied request.
+	var user, org, workspace string
+	i := Identity{IP: ip}
+	ts := now()
+	if !q.one(`SELECT g.session_id,s.expires,s.label,u.data,o.data,w.data
+		FROM grants g JOIN sessions s ON s.token=g.session_id
+		JOIN users u ON u.name=s.username JOIN workspaces w ON w.id=g.workspace
+		JOIN orgs o ON o.name=w.org
+		WHERE g.token=? AND g.workspace=? AND g.port=? AND g.kind='app'
+		AND g.expires>? AND s.expires>? AND w.status='running'`, hash, id, port, ts, ts).
+		into(&i.Session, &i.Expiry, &i.Method, &user, &org, &workspace) || !i.load(user, org) {
 		return Identity{}, Workspace{}, false
 	}
-	i, ok := q.session(session, org, ip)
-	if !ok {
-		return i, Workspace{}, false
-	}
-	w, ok := q.ws(id)
-	return i, w, ok && canUse(i, w) && (!i.Org.Policy.BrowserOnly || i.browser()) && (port == w.Template.Port || i.Org.Policy.extraPorts())
+	w := parse[Workspace](workspace)
+	return i, w, canUse(i, w) && (!i.Org.Policy.BrowserOnly || i.browser()) && (port == w.Template.Port || i.Org.Policy.extraPorts())
 }
 func (a *App) touch(id string) {
 	a.write(func(q query) {
@@ -261,7 +267,7 @@ func (a *App) serveApp(rw http.ResponseWriter, r *http.Request) {
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			http.Error(w, "工作区应用暂时不可用", 502)
+			http.Error(w, "工作区应用暂时不可用", http.StatusBadGateway)
 		},
 	}
 	proxy.ServeHTTP(rw, r)

@@ -98,19 +98,7 @@ func quota(o Organization, all []Workspace, w Workspace, isNew bool) string {
 }
 func (a *App) workspaceRoutes() {
 	a.get("workspaces", func(i Identity, rw http.ResponseWriter, r *http.Request) any {
-		list := []Workspace{}
-		for _, w := range a.visible(i) {
-			w.Access = i.access(w)
-			if w.Access == "" {
-				continue
-			}
-			w.Latest = i.Org.Templates[w.Template.Name].Version
-			if w.Access != "owner" && w.Access != "manage" {
-				w.Shares = nil
-			}
-			list = append(list, w)
-		}
-		return list
+		return a.workspaceList(i)
 	})
 	a.get("workspaces/{id}", func(i Identity, rw http.ResponseWriter, r *http.Request) any {
 		w := a.authorized(i, r.PathValue("id"))
@@ -160,6 +148,7 @@ func (a *App) workspaceRoutes() {
 			w.Changed = now()
 			q.save(w)
 			q.event(i, "workspace.claim", w.ID, w.Name)
+			q.notify(w, "running")
 		} else {
 			q.transition(i, &w, "starting", "create")
 		}
@@ -257,4 +246,20 @@ func (q query) change(i Identity, w Workspace, verb, confirmation string, all []
 	}
 
 	return w
+}
+
+func (a *App) workspaceList(i Identity) []Workspace {
+	list := []Workspace{}
+	for _, w := range a.visible(i) {
+		w.Access = i.access(w)
+		if w.Access == "" {
+			continue
+		}
+		w.Latest = i.Org.Templates[w.Template.Name].Version
+		if w.Access != "owner" && w.Access != "manage" {
+			w.Shares = nil
+		}
+		list = append(list, w)
+	}
+	return list
 }

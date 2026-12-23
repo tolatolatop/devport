@@ -89,4 +89,6 @@ func TestPostgresReplicas(t *testing.T) {
 	if _, ok := replica.session(digest(token), defaultOrg, ""); ok {
 		t.Fatal("revoked session accepted")
 	}
+	t.Run("directory", func(t *testing.T) { exerciseDirectory(t, setupAt(t, dsn)) })
+	t.Run("inbox", func(t *testing.T) { exerciseInbox(t, setupAt(t, dsn)) })
 }

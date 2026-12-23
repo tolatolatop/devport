@@ -22,6 +22,9 @@ type fixture struct {
 type obj = map[string]any
 
 func setup(t testing.TB) *fixture {
+	return setupAt(t, "")
+}
+func setupAt(t testing.TB, dsn string) *fixture {
 	t.Helper()
 	dir := t.TempDir()
 	pass := random(18)
@@ -29,7 +32,7 @@ func setup(t testing.TB) *fixture {
 	t.Setenv("DP_OIDC_ISSUER", "")
 	t.Setenv("DP_GIT_PROVIDERS_FILE", "")
 	ctx, cancel := context.WithCancel(context.Background())
-	a := newApp(ctx, config{Dir: dir, URL: parseURL("http://127.0.0.1:3190"), Workers: 2, SessionHours: 2, SCIM: random(24), Node: "test"}, "", map[string]region{"local": {Host: "unix:///var/run/docker.sock"}})
+	a := newApp(ctx, config{Dir: dir, URL: parseURL("http://127.0.0.1:3190"), Workers: 2, SessionHours: 2, SCIM: random(24), Node: "test"}, dsn, map[string]region{"local": {Host: "unix:///var/run/docker.sock"}})
 	t.Cleanup(func() { cancel(); a.close() })
 	return &fixture{t: t, a: a, pass: pass, admin: a.issue("admin", 3600, "CLI")}
 }

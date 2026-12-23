@@ -49,6 +49,9 @@ with urllib.request.urlopen(req, timeout=10) as response:
 | `POST /api/service-accounts` | 站点管理员提交 `name`、`role`、`days`，返回服务令牌 |
 | `POST /api/service-accounts/{name}/rotate` | 提交 `days`，新令牌仅展示一次 |
 | `POST /api/organizations` | `name` 为组织标识，`title` 为显示名 |
+| `GET /api/dashboard` | 返回 `context`（同组织接口）、`workspaces`（可见工作区列表）、`unread`（当前组织是否有未读通知） |
+| `GET /api/notifications` | 本人在当前组织的工作区通知，按 ID 降序，每页 50 条。可选 `before` 获取更早的一页 |
+| `POST /api/notifications/read` | 提交 `{"through":123}`，使用当前页最新通知的 ID 标记该条和之前的通知已读，返回更新条数 |
 | `GET /api/organization` | 当前组织、模板、角色、权限列表、区域和有效个人配额 |
 | `PUT /api/members/{name}` | `{"role":"developer","groups":["team"],"budget":4}` |
 | `PUT /api/groups/{name}` | `{"role":"auditor","bonus":2}` |
@@ -56,6 +59,8 @@ with urllib.request.urlopen(req, timeout=10) as response:
 | `DELETE /api/members/{name}`、`/api/groups/{name}`、`/api/roles/{name}` | 移出成员或删除未引用的角色和组 |
 | `PUT /api/policy` | 完整替换当前组织策略，先读取 `GET /api/organization` 中的 `org.policy` 再修改 |
 | `PUT /api/site` | `brand` 和 `banner`，仅站点管理员可用 |
+
+目录预配使用独立的 [SCIM 用户与组接口](enterprise.md#scim-目录同步)。
 
 ## 模板与工作区
 

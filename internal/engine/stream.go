@@ -143,7 +143,7 @@ func (e *Engine) Exec(ctx context.Context, id string, cmd []string, tty bool) (*
 		return nil, err
 	}
 	if res.StatusCode != 101 {
-		return nil, fmt.Errorf("Docker exec: %s", res.Status)
+		return nil, fmt.Errorf("启动 Docker exec 失败 (%s)", res.Status)
 	}
 	conn.SetDeadline(time.Time{})
 	ok = true

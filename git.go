@@ -157,7 +157,7 @@ func (a *App) gitCallback(w http.ResponseWriter, r *http.Request) {
 		q.exec("INSERT INTO git_links(username,provider,payload) VALUES(?,?,?) ON CONFLICT(username,provider) DO UPDATE SET payload=excluded.payload", i.Name, p.ID, a.encrypted(p, i.Name, token))
 		q.event(i, "git.link", p.ID, "")
 	})
-	http.Redirect(w, r, "/#profile", 303)
+	http.Redirect(w, r, "/#profile", http.StatusSeeOther)
 }
 
 // The user explicitly authorizes a trusted workspace to receive a short-lived

@@ -8,8 +8,8 @@
 | --- | --- |
 | `make check` | Go vet、竞态检测、登录与撤销、越权拒绝、跨组织隔离、组配额、调度与保留期、批量回滚、服务账号、SCIM 和应用票据 |
 | `make integration` | 本地 DSH 镜像、容器就绪、无会话 401、DSH 原生登录 303、认证 HTML 200、重建后双卷持久化、临时资源删除 |
-| `make postgres-test` | 全新 PostgreSQL 17 上两个独立数据库连接池共享会话、配额、构建租约和租约恢复。结束后停止临时数据库 |
-| `make browser-test` | Chromium 登录、角色和组、策略、创建 DSH、终端输入与断开、应用独立 Cookie、WebSocket 数据帧、默认项目、SSH、持久化、手机布局、Alpine、批量停止与清理 |
+| `make postgres-test` | 全新 PostgreSQL 17 上两个独立数据库连接池共享会话、配额、构建租约和租约恢复，另验证目录同步及组成员事务回滚。结束后停止临时数据库 |
+| `make browser-test` | Chromium 登录、角色和组、策略、创建 DSH、未读通知与清除、终端输入与断开、应用独立 Cookie、WebSocket 数据帧、默认项目、SSH、持久化、手机布局、Alpine、批量停止与清理 |
 | `DP_TEST_SPLIT=1 make browser-test` | 同一台主机上 API、构建进程和应用代理分开运行，通过同一测试库协作 |
 
 `go test ./...` 包含本地模拟 OIDC 提供方的签名和 PKCE 验证、一次性回调、组织角色变动、Git OAuth 加密存储与隔离，以及本地临时 HTTPS Git 仓库的克隆测试。需要系统 Git 和 `git-http-backend` 才会执行最后一项。
@@ -32,9 +32,9 @@ DP_TEST_SPLIT=1 make browser-test
 
 | 配置 | 二进制 MiB | 冷启动秒 | 预热后 RSS MiB | 请求后 RSS MiB | p50 ms | p95 ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Coder v2.39.7 + PostgreSQL 17 | 339.21 | 4.33 | 386.97 | 455.72 | 8.90 | 10.91 |
-| DevPort + PostgreSQL 17 | 13.97 | 0.156 | 14.12 | 16.25 | 1.41 | 1.86 |
-| DevPort + SQLite | 13.97 | 0.124 | 16.00 | 17.88 | 0.33 | 0.59 |
+| Coder v2.39.7 + PostgreSQL 17 | 339.21 | 4.237 | 389.50 | 456.62 | 8.93 | 11.10 |
+| DevPort + PostgreSQL 17 | 14.05 | 0.171 | 14.75 | 16.50 | 1.40 | 1.61 |
+| DevPort + SQLite | 14.05 | 0.124 | 16.25 | 18.38 | 0.35 | 0.60 |
 
 [逐轮原始结果](benchmark.jsonl) 包括每项的采样数。展示数值来自开发阶段的实测构建，后续代码和静态资源变化会影响文件大小与计时。
 
@@ -58,6 +58,20 @@ go test -run '^$' -bench WorkspaceVisibility -benchmem -benchtime 1s -count=2 .
 ```
 
 在本次两轮进程内微基准中，全量过滤为 2.86–2.97 ms，索引筛选为 26.1–26.2 µs。含鉴权和 JSON 响应的处理器为 52.4–53.1 µs，不包含 TCP 延迟。该项只比较 DevPort 内部实现。
+
+## 应用代理鉴权
+
+每个应用请求都要验证限时访问授权、登录会话、工作区状态、组织策略和当前权限。通过一次 SQL 关联查询读取，避免三次读取之间的数据变化。以下为同一运行中工作区、相同访问决策的两轮微基准结果，只含鉴权和权限计算，不包含转发或应用程序执行时间。
+
+| 存储 | 原来三次查询 | 一次关联查询 | 每次分配次数变化 |
+| --- | ---: | ---: | ---: |
+| SQLite | 29.14–29.17 µs | 24.78–24.93 µs | 115 → 76 |
+| PostgreSQL 17 | 1.69–1.72 ms | 0.82–0.84 ms | 152 → 86 |
+
+```sh
+go test -run '^$' -bench '^BenchmarkAppAuthorization$' -benchmem -count=2 .
+DP_TEST_BENCH=1 make postgres-test
+```
 
 ## 未覆盖的场景
 

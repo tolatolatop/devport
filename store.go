@@ -39,6 +39,7 @@ type Store struct {
 const schema = `
 CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS users (name TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, password TEXT NOT NULL, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS directory (kind TEXT NOT NULL, id TEXT NOT NULL, label TEXT NOT NULL, normalized TEXT NOT NULL, external_id TEXT, display_name TEXT NOT NULL, PRIMARY KEY(kind,id), UNIQUE(kind,normalized), UNIQUE(kind,external_id));
 CREATE TABLE IF NOT EXISTS git_links (username TEXT NOT NULL REFERENCES users(name),provider TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(username,provider));
 CREATE TABLE IF NOT EXISTS subjects (subject TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE REFERENCES users(name));
 CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, username TEXT NOT NULL REFERENCES users(name), expires BIGINT NOT NULL, created BIGINT NOT NULL, label TEXT NOT NULL);
@@ -58,6 +59,10 @@ CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, at_time BIGINT NOT NU
 CREATE INDEX IF NOT EXISTS events_org ON events(org,id);
 CREATE INDEX IF NOT EXISTS events_target ON events(org,target,id);
 CREATE INDEX IF NOT EXISTS events_action ON events(org,action,id);
+CREATE TABLE IF NOT EXISTS notifications (id INTEGER PRIMARY KEY, org TEXT NOT NULL, username TEXT NOT NULL, at_time BIGINT NOT NULL, kind TEXT NOT NULL, workspace TEXT NOT NULL, name TEXT NOT NULL, build INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0, UNIQUE(workspace,build,kind));
+CREATE INDEX IF NOT EXISTS notifications_inbox ON notifications(org,username,id);
+CREATE INDEX IF NOT EXISTS notifications_unread ON notifications(org,username) WHERE seen=0;
+CREATE INDEX IF NOT EXISTS notifications_expiry ON notifications(at_time);
 CREATE TABLE IF NOT EXISTS usage (org TEXT NOT NULL, name TEXT NOT NULL, starts BIGINT NOT NULL, seconds BIGINT NOT NULL, PRIMARY KEY(org,name));
 CREATE TABLE IF NOT EXISTS nodes (name TEXT PRIMARY KEY, heartbeat BIGINT NOT NULL);
 CREATE TABLE IF NOT EXISTS oidc_states (id TEXT PRIMARY KEY, expires BIGINT NOT NULL, data TEXT NOT NULL);
@@ -99,7 +104,7 @@ func openStore(dir, dsn string) *Store {
 	s.write(func(q query) {
 		ddl := schema
 		if pg {
-			ddl = strings.Replace(ddl, "id INTEGER PRIMARY KEY", "id BIGSERIAL PRIMARY KEY", 1)
+			ddl = strings.ReplaceAll(ddl, "id INTEGER PRIMARY KEY", "id BIGSERIAL PRIMARY KEY")
 		}
 		for _, line := range strings.Split(ddl, ";") {
 			if strings.TrimSpace(line) != "" {
@@ -116,6 +121,16 @@ func openStore(dir, dsn string) *Store {
 				q.indexShares(w)
 			}
 			q.put("share_index", "1")
+		}
+		if q.setting("directory_index", "") != "1" {
+			// Before directory support a SCIM user's immutable ID was also
+			// their userName. Retain IDs, OIDC links and workspace ownership.
+			for _, u := range objects[User](q, "SELECT data FROM users") {
+				if u.Source == "scim" {
+					q.saveDirectory("Users", scimResource{ID: u.Name, Name: u.Name})
+				}
+			}
+			q.put("directory_index", "1")
 		}
 	})
 	return s
@@ -260,10 +275,14 @@ func (q query) session(id, org, ip string) (Identity, bool) {
 	if !q.one(`SELECT u.data,o.data,s.expires,s.label FROM sessions s JOIN users u ON u.name=s.username JOIN orgs o ON o.name=? WHERE s.token=? AND s.expires>?`, org, id, now()).into(&usr, &o, &i.Expiry, &i.Method) {
 		return i, false
 	}
-	i.User = parse[User](usr)
-	i.Org = parse[Organization](o)
+	allowed := i.load(usr, o)
+	return i, allowed
+}
+func (i *Identity) load(user, org string) bool {
+	i.User = parse[User](user)
+	i.Org = parse[Organization](org)
 	_, ok := i.Org.Members[i.Name]
-	return i, !i.Disabled && (i.Admin || ok)
+	return !i.Disabled && (i.Admin || ok)
 }
 func (s *Store) bootstrap(dir string) {
 	s.write(func(q query) {

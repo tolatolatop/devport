@@ -43,8 +43,9 @@ type Member struct {
 	Synced bool     `json:"synced,omitempty"`
 }
 type Group struct {
-	Bonus int    `json:"bonus"`
-	Role  string `json:"role"`
+	Bonus     int    `json:"bonus"`
+	Role      string `json:"role"`
+	Directory string `json:"directory,omitempty"` // Non-empty for SCIM-managed membership.
 }
 type Policy struct {
 	MaxMembers  int  `json:"max_members"`

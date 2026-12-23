@@ -261,6 +261,15 @@ footer,
 .brand img {
   width: 30px;
   height: 30px;
+  flex-shrink: 0;
+}
+.homelink .brand {
+  max-width: 100%;
+}
+.homelink .brand span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .splash {
   display: grid;
@@ -1457,7 +1466,7 @@ dialog::backdrop {
   .account b,
   .account > .ico,
   .neworg.btn,
-  .topbar > .ghost:not(.mobile),
+  .topbar > .ghost:not(.mobile, .inbox),
   .orgselect > .ico:first-child {
     display: none;
   }
@@ -1575,6 +1584,16 @@ dialog::backdrop {
     font-size: 22px;
   }
 }
+@media (max-width: 359px) {
+  .topbar {
+    gap: 3px;
+    padding: 0 9px;
+  }
+  .topbar .brand {
+    font-size: 18px;
+    gap: 4px;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -1590,4 +1609,68 @@ dialog::backdrop {
 }
 details .check {
   margin-top: 14px;
+}
+.inbox {
+  position: relative;
+}
+.inbox.unread::after {
+  content: '';
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  background: var(--blue);
+  width: 7px;
+  height: 7px;
+  border: 2px solid white;
+  border-radius: 50%;
+}
+.inboxbar,
+.inboxrow {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.inboxbar {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-bottom: 8px;
+}
+.inboxrow {
+  border-top: 1px solid var(--line);
+  padding: 13px 6px;
+}
+.inboxrow > .ico {
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.inboxrow.running > .ico {
+  color: var(--green);
+}
+.inboxrow.error > .ico {
+  color: var(--red);
+}
+.inboxrow div {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.inboxrow small,
+.inboxrow time {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+.inboxrow.fresh b::after {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin: 0 0 2px 7px;
+  background: var(--blue);
+  border-radius: 50%;
+}
+.inboxempty {
+  padding: 36px 0;
+  color: var(--muted);
+  text-align: center;
 }

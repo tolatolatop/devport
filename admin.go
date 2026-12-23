@@ -32,26 +32,7 @@ func (i Identity) mayManage(m Member) bool {
 }
 func (a *App) adminRoutes() {
 	a.get("organization", func(i Identity, w http.ResponseWriter, r *http.Request) any {
-		o := i.Org
-		caps := []string{}
-		for _, p := range permissions {
-			if i.can(p) {
-				caps = append(caps, p)
-			}
-		}
-		if !i.can(members) && !i.orgAdmin() {
-			for name := range o.Members {
-				if name != i.Name {
-					o.Members[name] = Member{}
-				}
-			}
-		}
-		for name, t := range o.Templates {
-			if !i.allowed(t) || t.Disabled && !i.can(templates) {
-				delete(o.Templates, name)
-			}
-		}
-		return map[string]any{"org": o, "permissions": caps, "available": permissions, "roles": standard, "admin": i.orgAdmin(), "regions": a.regions(), "git": len(a.git) > 0, "budget": o.budget(i.Name)}
+		return a.organizationView(i)
 	})
 	a.mutate("PUT", "site", func(q query, i Identity, r *http.Request) any {
 		must(i.Admin)
@@ -97,6 +78,7 @@ func (a *App) adminRoutes() {
 		m := read[Member](r)
 		m.Synced = false
 		valid(i.Org.roleExists(m.Role) && m.Budget >= 0 && m.Budget <= 1000000 && validGroups(i.Org, m.Groups), "角色、组或配额无效")
+		require(slices.Equal(i.Org.directoryGroups(old), i.Org.directoryGroups(m)), 409, "目录组的成员需通过 SCIM 修改")
 		must(i.mayManage(m))
 		i.Org.Members[name] = m
 		q.saveOrg(i.Org)
@@ -119,6 +101,9 @@ func (a *App) adminRoutes() {
 		must(i.orgAdmin())
 		name := r.PathValue("name")
 		g := read[Group](r)
+		previous := i.Org.Groups[name]
+		valid(g.Directory == "" || g.Directory == previous.Directory, "目录组由 SCIM 创建")
+		g.Directory = previous.Directory
 		valid(slug.MatchString(name) && g.Bonus >= 0 && g.Bonus <= 1000000 && (g.Role == "" || i.Org.roleExists(g.Role) && g.Role != "admin"), "请检查组名、角色和附加配额")
 		i.Org.Groups[name] = g
 		q.saveOrg(i.Org)
@@ -130,6 +115,7 @@ func (a *App) adminRoutes() {
 		name := r.PathValue("name")
 		_, ok := i.Org.Groups[name]
 		found(ok)
+		require(i.Org.Groups[name].Directory == "", 409, "目录组需通过 SCIM 删除")
 		for _, m := range i.Org.Members {
 			require(!slices.Contains(m.Groups, name), 409, "组仍有成员")
 		}
@@ -222,4 +208,27 @@ func (q query) events(query string, args ...any) []Event {
 		list = append(list, e)
 	})
 	return list
+}
+
+func (a *App) organizationView(i Identity) map[string]any {
+	o := i.Org
+	caps := []string{}
+	for _, p := range permissions {
+		if i.can(p) {
+			caps = append(caps, p)
+		}
+	}
+	if !i.can(members) && !i.orgAdmin() {
+		for name := range o.Members {
+			if name != i.Name {
+				o.Members[name] = Member{}
+			}
+		}
+	}
+	for name, t := range o.Templates {
+		if !i.allowed(t) || t.Disabled && !i.can(templates) {
+			delete(o.Templates, name)
+		}
+	}
+	return map[string]any{"org": o, "permissions": caps, "available": permissions, "roles": standard, "admin": i.orgAdmin(), "regions": a.regions(), "git": len(a.git) > 0, "budget": o.budget(i.Name)}
 }

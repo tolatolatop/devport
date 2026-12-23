@@ -66,7 +66,7 @@ func (a *App) identityRoutes() {
 		s := loginState{Verifier: oauth2.GenerateVerifier(), Nonce: random(24)}
 		a.exec("INSERT INTO oidc_states(id,expires,data) VALUES(?,?,?)", digest(state), now()+300, encode(s))
 		a.setCookie(w, "dp_oidc", state, 300)
-		http.Redirect(w, r, a.oidc.oauth.AuthCodeURL(state, oauth2.S256ChallengeOption(s.Verifier), oidc.Nonce(s.Nonce)), 302)
+		http.Redirect(w, r, a.oidc.oauth.AuthCodeURL(state, oauth2.S256ChallengeOption(s.Verifier), oidc.Nonce(s.Nonce)), http.StatusFound)
 	})
 	a.mux.HandleFunc("GET /auth/callback", a.callback)
 }
@@ -96,7 +96,7 @@ func (a *App) callback(w http.ResponseWriter, r *http.Request) {
 		q.event(Identity{User: u, IP: remote(r), Org: Organization{Name: defaultOrg}}, "login", u.Name, "OIDC")
 	})
 	a.setCookie(w, sessionName, session, a.cfg.SessionHours*3600)
-	http.Redirect(w, r, "/", 303)
+	http.Redirect(w, r, "/", http.StatusSeeOther)
 }
 func claimMatches(v any, want string) bool {
 	if s, ok := v.(string); ok {
@@ -166,6 +166,8 @@ func (s *SSO) sync(q query, subject string, claims map[string]any) User {
 		old := o.Members[u.Name]
 		if m, ok := matches[o.Name]; ok {
 			must(o.roleExists(m.Role) && validGroups(o, m.Groups))
+			must(len(o.directoryGroups(m)) == 0)
+			m.Groups = append(m.Groups, o.directoryGroups(old)...)
 			if encode(old) != encode(m) {
 				o.Members[u.Name] = m
 				q.saveOrg(o)

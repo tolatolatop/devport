@@ -32,8 +32,7 @@ const help = `DevPort · 工作区控制台
   devport shell <名称或 ID>
   devport ssh-stdio <名称或 ID>       用于 OpenSSH ProxyCommand
   devport api <方法> <路径> [JSON]    路径从 /api/ 开始
-  可设置 DP_URL、DP_ORG、DP_TOKEN、DP_CLI_CONFIG
-`
+  可设置 DP_URL、DP_ORG、DP_TOKEN、DP_CLI_CONFIG`
 
 type client struct{ URL, Token, Org string }
 
@@ -225,7 +224,7 @@ func cli(args []string) error {
 	op := args[0]
 	args = args[1:]
 	if op == "help" || op == "--help" || op == "-h" {
-		fmt.Print(help)
+		fmt.Println(help)
 		return nil
 	}
 	if op == "login" {
