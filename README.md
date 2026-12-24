@@ -31,7 +31,13 @@ make build
 
 平台不会自动拉取镜像。可先用 `docker image inspect alpine:latest` 确认，或用 `docker load -i image.tar` 从离线包导入。可联网的机器也可以手动运行 `docker pull alpine:latest`。镜像由各自发布方提供。生产模板建议锁定镜像摘要。
 
-默认网络为 `none`，容器内的服务通过 Docker exec 通道访问。需要访问模型、代码仓库或包源时，请先确认网络策略，在模板里显式开启桥接网络并升级工作区。模型服务、推理额度和 API 密钥需要自行配置。
+默认网络为 `none`，容器内的服务通过 Docker exec 通道访问。需要让容器直接访问外部模型、代码仓库或包源时，请先确认网络策略，再在模板里显式开启桥接网络并升级工作区。
+
+## 用 API 跑通一次对话
+
+运行 `make api-test` 即可依次启动临时服务、注册受邀用户、登录、启动 DSH 工作区、配置模型、发送消息并停止工作区。需要本机已有上表中的 DSH 镜像。用例通过真实 HTTP 接口操作，只有最后一段到模型厂商的请求使用测试替身，结束时自动删除临时工作区和卷。
+
+要通过 DeepSeek 验证真实回复，请单独运行 `make api-live` 并按提示输入临时密钥。该命令会产生模型调用费用。DSH 模板须显式启用消息 API，测试会自动完成此设置。容器仍使用 `none` 网络，控制面仅在所有者授权后向 DeepSeek 提交对话文本。详见 [七步请求和断言](docs/api-flow.md) 与 [Go 用例](api_flow_test.go)。
 
 ## 命令行
 
@@ -69,6 +75,7 @@ ssh -o 'ProxyCommand=devport ssh-stdio %h' sandbox
 ```sh
 make test
 make check
+make api-test
 make integration
 make postgres-test
 make benchmark

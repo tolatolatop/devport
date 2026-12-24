@@ -1,5 +1,5 @@
 // The relay runs unprivileged inside the workspace. Its only transport is a
-// Docker exec stream. No listener, host port, API credential or Docker socket.
+// Docker exec stream. No published port, API credential or Docker socket.
 package main
 
 import (
@@ -18,6 +18,10 @@ func (stdio) Read(b []byte) (int, error)  { return os.Stdin.Read(b) }
 func (stdio) Write(b []byte) (int, error) { return os.Stdout.Write(b) }
 func (stdio) Close() error                { return os.Stdin.Close() }
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "model" {
+		model()
+		return
+	}
 	if len(os.Args) > 2 && os.Args[1] == "pty" {
 		os.Exit(terminal(os.Args[2:]))
 	}

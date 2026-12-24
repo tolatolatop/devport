@@ -1,0 +1,16 @@
+# This provider is available only during an authorized API message. The
+# configured API key remains in the DevPort process outside the workspace.
+- id: llm-pi-ai
+  disabled: false
+  config:
+    providers:
+      devport:
+        displayName: DevPort
+        api: openai-completions
+        baseURL: http://127.0.0.1:31809/v1
+        apiKeyEnv: DEVPORT_LOCAL_MODEL
+        models:
+          - id: deepseek-flash
+          - id: deepseek-v4-pro
+- id: session-title-llm
+  disabled: true

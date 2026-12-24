@@ -94,6 +94,7 @@ type Template struct {
 	Memory        int      `json:"memory_mb"`
 	Cost          int      `json:"cost"`
 	Network       bool     `json:"network"`
+	ModelAPI      bool     `json:"model_api,omitempty"`
 	Groups        []string `json:"groups"`
 	Region        string   `json:"region"`
 	Warm          int      `json:"prebuilds"`
@@ -250,6 +251,9 @@ func validGroups(o Organization, names []string) bool {
 	return true
 }
 func (t Template) valid(o Organization) bool {
+	if t.ModelAPI && t.Kind != "dsh" {
+		return false
+	}
 	if t.MaxRuntime < 0 || t.MaxRuntime > 525600 || t.Idle < 0 || t.Idle > 525600 {
 		return false
 	}

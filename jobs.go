@@ -80,7 +80,7 @@ func (a *App) build(parent context.Context, w Workspace) {
 		err = errors.New("未配置工作区所在区域")
 	case w.Status == "starting":
 		t := w.Template
-		err = e.Start(ctx, engine.Spec{ID: w.ID, Name: w.Name, Image: t.Image, Kind: t.Kind, Command: t.Command, CPU: t.CPU, Memory: t.Memory, Network: t.Network, Version: t.Version})
+		err = e.Start(ctx, engine.Spec{ID: w.ID, Name: w.Name, Image: t.Image, Kind: t.Kind, Command: t.Command, CPU: t.CPU, Memory: t.Memory, Network: t.Network, Version: t.Version, ModelAPI: t.ModelAPI})
 		if err == nil {
 			err = a.awaitReady(ctx, e, w)
 		}
@@ -230,6 +230,7 @@ func (a *App) maintain(ctx context.Context) {
 		q.exec("DELETE FROM grants WHERE expires<=?", ts)
 		q.exec("DELETE FROM sessions WHERE expires<=?", ts)
 		q.exec("DELETE FROM oidc_states WHERE expires<=?", ts)
+		q.exec("DELETE FROM invitations WHERE expires<=?", ts)
 		q.exec("DELETE FROM notifications WHERE at_time<?", ts-30*86400)
 		for _, o := range objects[Organization](q, "SELECT data FROM orgs") {
 			running = append(running, a.schedule(q, o, time.Unix(ts, 0))...)

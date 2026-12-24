@@ -91,4 +91,5 @@ func TestPostgresReplicas(t *testing.T) {
 	}
 	t.Run("directory", func(t *testing.T) { exerciseDirectory(t, setupAt(t, dsn)) })
 	t.Run("inbox", func(t *testing.T) { exerciseInbox(t, setupAt(t, dsn)) })
+	t.Run("registration", func(t *testing.T) { exerciseRegistration(t, setupAt(t, dsn)) })
 }

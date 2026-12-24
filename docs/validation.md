@@ -7,8 +7,10 @@
 | 入口 | 实际验证 |
 | --- | --- |
 | `make check` | Go vet、竞态检测、登录与撤销、越权拒绝、跨组织隔离、组配额、调度与保留期、批量回滚、服务账号、SCIM 和应用票据 |
+| `make api-test` | [七步 API 操作](api-flow.md)、邀请注册、普通用户权限、真实 DSH 会话、单次模拟推理与回合校验、停止后拒绝发消息、删除资源 |
+| `make api-live` | 使用独立服务进程和临时密钥，真实调用一次 `deepseek-flash`，核对 Harness 中的回复和随机校验串 |
 | `make integration` | 本地 DSH 镜像、容器就绪、无会话 401、DSH 原生登录 303、认证 HTML 200、重建后双卷持久化、临时资源删除 |
-| `make postgres-test` | 全新 PostgreSQL 17 上两个独立数据库连接池共享会话、配额、构建租约和租约恢复，另验证目录同步及组成员事务回滚。结束后停止临时数据库 |
+| `make postgres-test` | 全新 PostgreSQL 17 上两个独立数据库连接池共享会话、配额、构建租约和租约恢复，另验证目录同步、组成员事务回滚、邀请注册并发及席位上限。结束后停止临时数据库 |
 | `make browser-test` | Chromium 登录、角色和组、策略、创建 DSH、未读通知与清除、终端输入与断开、应用独立 Cookie、WebSocket 数据帧、默认项目、SSH、持久化、手机布局、Alpine、批量停止与清理 |
 | `DP_TEST_SPLIT=1 make browser-test` | 同一台主机上 API、构建进程和应用代理分开运行，通过同一测试库协作 |
 
@@ -75,4 +77,4 @@ DP_TEST_BENCH=1 make postgres-test
 
 ## 未覆盖的场景
 
-多主机故障演练、真实公司 IdP / SCIM、外部 Git SaaS、TLS 负载均衡、异地 Docker 集群、长期压力及外部模型推理均需在目标环境另行验证。测试没有读取已有部署的用户或工作区内容。
+多主机故障演练、真实公司 IdP / SCIM、外部 Git SaaS、TLS 负载均衡、异地 Docker 集群、长期压力及其他模型均需在目标环境另行验证。测试没有读取已有部署的用户或工作区内容。

@@ -28,7 +28,7 @@ integration: $(RELAY)
 	DP_TEST_DOCKER=1 $(GO) test -v -count=1 -run Docker ./...
 
 clean:
-	rm -f bin/devport $(RELAY)
+	rm -f bin/devport bin/api-flow.test $(RELAY)
 
 .PHONY: postgres-test
 postgres-test: $(RELAY)
@@ -42,3 +42,11 @@ browser-test: build
 benchmark: build
 	$(GO) test -run '^$$' -bench WorkspaceVisibility -benchmem .
 	python3 scripts/benchmark.py
+
+.PHONY: api-test api-live
+api-test: $(RELAY)
+	DP_TEST_API=offline $(GO) test -v -count=1 -run '^TestAPIFlow$$' -timeout 6m .
+
+api-live: build
+	$(GO) test -c -o bin/api-flow.test .
+	DP_TEST_API=live ./bin/api-flow.test -test.v -test.run '^TestAPIFlow$$' -test.timeout 6m

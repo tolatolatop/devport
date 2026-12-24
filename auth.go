@@ -116,7 +116,10 @@ func (a *App) authRoutes() {
 	a.mux.HandleFunc("POST /api/login", a.login)
 	a.mux.HandleFunc("GET /api/me", a.me)
 	a.mux.HandleFunc("POST /api/logout", func(w http.ResponseWriter, r *http.Request) {
-		a.exec("DELETE FROM sessions WHERE token=?", sessionID(r))
+		id := sessionID(r)
+		if a.exec("DELETE FROM sessions WHERE token=?", id) > 0 {
+			a.forgetModels(id)
+		}
 		a.setCookie(w, sessionName, "", -1)
 		respond(w, 200, true)
 	})

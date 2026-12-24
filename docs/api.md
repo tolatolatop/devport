@@ -2,6 +2,8 @@
 
 控制面使用 `/api` 前缀，JSON 请求使用 `Content-Type: application/json`，错误返回 `{"error":"说明"}`。时间戳为 Unix 秒。单个 JSON 请求体上限为 256 KiB，未知字段会被拒绝。控制台使用 HttpOnly 会话 Cookie，写请求需要匹配的 Origin。CLI 和自动化使用 `Authorization: Bearer <token>`。`X-Organization` 选择组织，默认 `default`。
 
+完整的 [七步 API 用例](api-flow.md) 演示从启动临时服务、邀请注册到发送消息、停止工作区和回收资源的流程。
+
 ## 例子
 
 使用 CLI 可以避免在 shell 历史里记录登录密码。通过 `devport api` 发送的 JSON 仍会作为命令参数，请勿在命令行写入敏感数据。
@@ -39,6 +41,8 @@ with urllib.request.urlopen(req, timeout=10) as response:
 | 方法和路径 | 请求或结果 |
 | --- | --- |
 | `GET /api/public` | 站点名称、公告、是否配置 OIDC 和是否带有会话 Cookie |
+| `POST /api/invitations` | 站点管理员提交 `email`，返回 `invite` 和 `expires`。绑定当前组织和邮箱，15 分钟内单次使用。重复签发会撤销旧邀请，管理员负责安全交付 |
+| `POST /api/register` | 受邀人提交 `invite`、`name`、`email`、`password`，非浏览器请求附加 `X-DevPlatform: 1`。成功返回 201 和 `user`、`org`。仅支持新建开发者，密码 12–72 字节，之后单独登录 |
 | `POST /api/login` | `login`、`password`、可选布尔 `cli`。非浏览器登录附加 `X-DevPlatform: 1`。`cli=true` 时返回一次明文令牌 |
 | `GET /api/me`、`POST /api/logout` | 当前账号及组织，或撤销当前会话 |
 | `GET /api/sessions`、`POST /api/sessions` | 列出会话或用 `label`、`days` 创建个人令牌。有效期 1–90 天 |
@@ -101,11 +105,17 @@ with urllib.request.urlopen(req, timeout=10) as response:
 | `POST /api/workspaces/{id}/start`、`/stop`、`/update` | 异步启动、停止、升级后启动。升级需要先停止 |
 | `POST /api/workspaces/{id}/delete` | `{"confirm":"工作区名称"}`，永久删除数据卷 |
 | `POST /api/workspaces/batch` | `{"action":"stop","ids":["ID1","ID2"]}`。最多 100 项，支持 `start`、`stop`、`update` |
+| `PUT /api/workspaces/{id}/model` | 向运行中的私人 DSH 工作区提交 `model` 和 `api_key`，新建 Harness 会话。使用 HTTPS 或本机回环地址 |
+| `GET /api/workspaces/{id}/model` | 返回 `configured`，已配置时还返回 `model`、`session_id` 和 `expires`。始终隐藏密钥 |
+| `DELETE /api/workspaces/{id}/model` | 提前清除当前实例的工作区模型配置，保留 Harness 历史 |
+| `POST /api/workspaces/{id}/messages` | 提交 `{"message":"你好"}`。成功时返回 `status`、`role`、`message`、`model`、`session_id`、`request_id`。未启动、未配置、配置已过期或正在处理其他消息返回 409 |
 | `POST /api/workspaces/{id}/touch` | 更新活动时间 |
 | `GET /api/workspaces/{id}/history` | 最近 50 条工作区事件 |
 | `POST /api/workspaces/{id}/exec` | `{"command":"pwd"}`。返回 `stdout`、`stderr`、`code` 和 `truncated`。每个输出流上限 1 MiB，最长等待 120 秒，断开后进程可能继续执行 |
 | `GET /api/workspaces/{id}/terminal`、`/ssh` | WebSocket 升级。浏览器终端传输二进制数据帧和 JSON 窗口尺寸文本帧。SSH 使用 CLI 的 `ssh-stdio` |
 | `POST /api/workspaces/{id}/grant` | 默认应用传 `{}`，也可传 `port`。仅将 30 秒单次票据通过浏览器表单 POST 到返回的独立应用 URL，禁止在日志或查询字符串记录票据 |
+
+模型接口仅适用于 `kind=dsh` 且 `model_api=true` 的模板。当前发布版本与工作区使用的版本都需启用此项。仅所有者可操作，登录会话和 API 实例须保持一致，配置在 120 秒内有效。支持的模型、隐私边界和限额见 [模型与数据边界](api-flow.md#模型与数据边界)。
 
 创建及状态操作的成功响应表示任务已提交。轮询工作区状态直至 `running`、`stopped`、`dormant` 或 `error`。删除成功后详情返回 404。状态冲突、重名和配额不足返回 409。失败时先查看 `error` 和工作区历史。CLI 已封装轮询。
 

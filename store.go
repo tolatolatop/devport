@@ -49,6 +49,8 @@ CREATE TABLE IF NOT EXISTS grants (token TEXT PRIMARY KEY, session_id TEXT NOT N
 CREATE INDEX IF NOT EXISTS grants_session ON grants(session_id);
 CREATE INDEX IF NOT EXISTS grants_expiry ON grants(expires);
 CREATE TABLE IF NOT EXISTS orgs (name TEXT PRIMARY KEY, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS invitations (token TEXT PRIMARY KEY, org TEXT NOT NULL REFERENCES orgs(name), email TEXT NOT NULL, issuer TEXT NOT NULL REFERENCES users(name), expires BIGINT NOT NULL);
+CREATE INDEX IF NOT EXISTS invitations_expiry ON invitations(expires);
 CREATE TABLE IF NOT EXISTS versions (org TEXT NOT NULL, name TEXT NOT NULL, version INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(org,name,version));
 CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, org TEXT NOT NULL REFERENCES orgs(name), owner TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL, lease BIGINT NOT NULL DEFAULT 0, data TEXT NOT NULL, UNIQUE(org,owner,name));
 CREATE INDEX IF NOT EXISTS workspaces_state ON workspaces(status,lease);

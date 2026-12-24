@@ -29,6 +29,8 @@ type gateway struct {
 	transport *http.Transport
 	mu        sync.Mutex
 	dsh       string
+	chatMu    sync.Mutex
+	chat      atomic.Pointer[modelSession]
 	touched   atomic.Int64
 	build     int
 }
@@ -59,6 +61,7 @@ func (a *App) gateway(w Workspace) *gateway {
 func (a *App) drop(id string) {
 	if v, ok := a.gateways.LoadAndDelete(id); ok {
 		g := v.(*gateway)
+		g.chat.Store(nil)
 		g.transport.CloseIdleConnections()
 		g.tunnel.Close()
 	}

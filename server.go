@@ -39,18 +39,19 @@ type App struct {
 	git  map[string]gitProvider
 	seal cipher.AEAD
 	*Store
-	cfg      config
-	engines  map[string]*engine.Engine
-	mux      *http.ServeMux
-	oidc     *SSO
-	sshKey   ssh.Signer
-	ready    chan struct{}
-	rateMu   sync.Mutex
-	failures map[string][]time.Time
-	hashes   chan struct{}
-	gateways sync.Map
-	requests atomic.Int64
-	ctx      context.Context
+	cfg            config
+	engines        map[string]*engine.Engine
+	mux            *http.ServeMux
+	oidc           *SSO
+	sshKey         ssh.Signer
+	ready          chan struct{}
+	rateMu         sync.Mutex
+	failures       map[string][]time.Time
+	hashes         chan struct{}
+	gateways       sync.Map
+	modelTransport http.RoundTripper
+	requests       atomic.Int64
+	ctx            context.Context
 }
 type apiError struct {
 	Code    int
@@ -226,6 +227,8 @@ func (a *App) routes() {
 		respond(w, 200, map[string]any{"session": cookieValue(r, sessionName) != "", "brand": a.setting("brand", "DevPort"), "banner": a.setting("banner", ""), "oidc": a.oidc != nil})
 	})
 	a.authRoutes()
+	a.registrationRoutes()
+	a.modelRoutes()
 	a.adminRoutes()
 	a.enterpriseRoutes()
 	a.workspaceRoutes()

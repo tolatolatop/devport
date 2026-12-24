@@ -38,6 +38,7 @@ type Spec struct {
 	ID, Name, Image, Kind, Command string
 	CPU, Memory, Version           int
 	Network                        bool
+	ModelAPI                       bool
 }
 type M = map[string]any
 
@@ -232,6 +233,16 @@ var relayArchive = sync.OnceValues(func() ([]byte, error) {
 	if _, err = tw.Write(patch); err != nil {
 		return nil, err
 	}
+	model, err := files.ReadFile("assets/model.yml")
+	if err != nil {
+		return nil, err
+	}
+	if err = tw.WriteHeader(&tar.Header{Name: "devport-model.yml", Mode: 0444, Size: int64(len(model))}); err != nil {
+		return nil, err
+	}
+	if _, err = tw.Write(model); err != nil {
+		return nil, err
+	}
 	if err = tw.Close(); err != nil {
 		return nil, err
 	}
@@ -274,7 +285,14 @@ func (e *Engine) Start(ctx context.Context, s Spec) error {
 		volumes = append(volumes, M{"Type": "volume", "Source": name + "-home", "Target": "/home/node/.dsh"})
 		user = "node"
 		env = append(env, "DSH_HOME=/home/node/.dsh", "DSH_TELEMETRY_DISABLED=1", "DSH_DESKTOP_ENABLED=0", "DSH_BROWSER_USE_ENABLED=0")
-		entry = []string{"dsh", "web", "--patch", "/opt/deepseek-harness/web.cordis.patch.yml", "--patch", "/devport-dsh.yml", "--no-open"}
+		entry = []string{"dsh", "web", "--patch", "/opt/deepseek-harness/web.cordis.patch.yml", "--patch", "/devport-dsh.yml"}
+		if s.ModelAPI {
+			// A local marker is sufficient for the adapter. The upstream key
+			// never enters Docker's environment or the workspace filesystem.
+			env = append(env, "DEVPORT_LOCAL_MODEL=loopback")
+			entry = append(entry, "--patch", "/devport-model.yml")
+		}
+		entry = append(entry, "--no-open")
 	} else if s.Kind == "web" {
 		entry = []string{"/bin/sh", "-c", s.Command}
 	}

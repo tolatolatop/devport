@@ -180,6 +180,7 @@ export async function detailPage(id) {
     运行区域: t.region,
     计算资源: spec(t),
     网络: t.network ? 'Docker Bridge' : '仅容器回环',
+    ...(t.model_api ? { 模型接口: 'DeepSeek · 工作区所有者单独授权' } : {}),
     镜像: t.image,
     工作目录: '/workspace',
     创建时间: time(w.created),
@@ -361,6 +362,7 @@ function templateForm(original, from) {
       ${check('要求使用最新版本', 'require_latest', t.require_latest)}
     </details>
     ${check('允许 Docker 桥接网络', 'network', t.network, '关闭时只允许容器回环通信')}
+    <div id="dsh-fields">${check('启用 DeepSeek 消息 API', 'model_api', t.model_api, '所有者可临时授权平台发送对话文本给 DeepSeek。容器无需开启桥接网络。')}</div>
     ${check('停用模板', 'disabled', t.disabled, '停用后不能创建或启动工作区')}
     ${groups ? `<h3>允许使用的组</h3><small>不选择时对全部成员开放</small>${groups}` : ''}`,
     async (v) => {
@@ -369,6 +371,7 @@ function templateForm(original, from) {
         v.region = original.region
       }
       v.version = original?.version || 0
+      if (v.kind !== 'dsh') delete v.model_api
       if (v.kind !== 'web') {
         v.port = v.kind === 'dsh' ? 3080 : 0
         v.command = ''
@@ -384,6 +387,7 @@ function templateForm(original, from) {
   function update() {
     const value = f.elements.kind.value
     $('#web-fields').hidden = value !== 'web'
+    $('#dsh-fields').hidden = value !== 'dsh'
     if (!original && value === 'dsh') {
       Object.assign(f.elements.image, { value: 'runzhliu/deepseek-harness:0.2.1-rc.2-r1' })
       f.elements.cpu.value = 2
