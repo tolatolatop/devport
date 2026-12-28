@@ -73,8 +73,8 @@ func BenchmarkWorkspaceVisibility(b *testing.B) {
 }
 
 // Exercise an authenticated, allowed request including the policy decision.
-// With DP_TEST_DATABASE_URL set, use the disposable PostgreSQL database that
-// scripts/test-postgres.sh already initialized for the replica test.
+// With DP_TEST_DATABASE_URL set, use the disposable database initialized
+// by the replica test.
 func BenchmarkAppAuthorization(b *testing.B) {
 	var q query
 	if dsn := os.Getenv("DP_TEST_DATABASE_URL"); dsn != "" {

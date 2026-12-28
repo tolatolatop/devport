@@ -21,8 +21,7 @@ func (q query) notify(w Workspace, kind string) {
 	if w.Owner == "" {
 		return
 	}
-	q.exec(`INSERT INTO notifications(org,username,at_time,kind,workspace,name,build)
-		VALUES(?,?,?,?,?,?,?) ON CONFLICT(workspace,build,kind) DO NOTHING`, w.Org, w.Owner, now(), kind, w.ID, w.Name, w.Build)
+	check(q.InsertNotification(w.Org, w.Owner, now(), kind, w.ID, w.Name, w.Build))
 }
 
 func (a *App) notificationRoutes() {

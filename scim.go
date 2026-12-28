@@ -151,10 +151,8 @@ func (q query) saveDirectory(kind string, s scimResource) {
 	valid(strings.TrimSpace(label) != "" && len(label) <= 254 && len(s.ExternalID) <= 512 && len(s.Display) <= 254, "invalid name or externalId")
 	key := strings.ToLower(label)
 	var other string
-	require(!q.one("SELECT id FROM directory WHERE kind=? AND id<>? AND (normalized=? OR external_id=NULLIF(?,''))", kind, s.ID, key, s.ExternalID).into(&other), 409, "name or externalId already exists")
-	q.exec(`INSERT INTO directory(kind,id,label,normalized,external_id,display_name) VALUES(?,?,?,?,NULLIF(?,''),?)
-		ON CONFLICT(kind,id) DO UPDATE SET label=excluded.label,normalized=excluded.normalized,external_id=excluded.external_id,display_name=excluded.display_name`,
-		kind, s.ID, label, key, s.ExternalID, s.Display)
+	require(!q.one("SELECT id FROM directory WHERE kind=? AND id<>? AND (normalized=? OR external_id=?)", kind, s.ID, key, s.ExternalID).into(&other), 409, "name or externalId already exists")
+	check(q.SaveDirectory(kind, s.ID, label, key, s.ExternalID, s.Display))
 }
 
 func (q query) directory(kind, where string, args []any, count, offset int) []scimResource {

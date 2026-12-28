@@ -9,66 +9,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	_ "github.com/lib/pq"
-	_ "github.com/mattn/go-sqlite3"
 	"log"
-	"net/url"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
+
+	"github.com/tolatolatop/devport/internal/database"
 )
 
-// All control-plane changes (including the audit event) share a short transaction.
-// Docker calls and password hashing always happen outside it.
-type executor interface {
-	Exec(string, ...any) (sql.Result, error)
-	Query(string, ...any) (*sql.Rows, error)
-	QueryRow(string, ...any) *sql.Row
-}
-type query struct {
-	executor
-	pg bool
-}
+type query struct{ database.Queries }
+
 type Store struct {
 	query
-	db       *sql.DB
+	db       *database.DB
 	Instance string
 }
-
-const schema = `
-CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS users (name TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, password TEXT NOT NULL, data TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS directory (kind TEXT NOT NULL, id TEXT NOT NULL, label TEXT NOT NULL, normalized TEXT NOT NULL, external_id TEXT, display_name TEXT NOT NULL, PRIMARY KEY(kind,id), UNIQUE(kind,normalized), UNIQUE(kind,external_id));
-CREATE TABLE IF NOT EXISTS git_links (username TEXT NOT NULL REFERENCES users(name),provider TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(username,provider));
-CREATE TABLE IF NOT EXISTS subjects (subject TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE REFERENCES users(name));
-CREATE TABLE IF NOT EXISTS sessions (token TEXT PRIMARY KEY, username TEXT NOT NULL REFERENCES users(name), expires BIGINT NOT NULL, created BIGINT NOT NULL, label TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS sessions_user ON sessions(username);
-CREATE INDEX IF NOT EXISTS sessions_expiry ON sessions(expires);
-CREATE TABLE IF NOT EXISTS grants (token TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(token) ON DELETE CASCADE, workspace TEXT NOT NULL, port INTEGER NOT NULL, expires BIGINT NOT NULL, kind TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS grants_session ON grants(session_id);
-CREATE INDEX IF NOT EXISTS grants_expiry ON grants(expires);
-CREATE TABLE IF NOT EXISTS orgs (name TEXT PRIMARY KEY, data TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS invitations (token TEXT PRIMARY KEY, org TEXT NOT NULL REFERENCES orgs(name), email TEXT NOT NULL, issuer TEXT NOT NULL REFERENCES users(name), expires BIGINT NOT NULL);
-CREATE INDEX IF NOT EXISTS invitations_expiry ON invitations(expires);
-CREATE TABLE IF NOT EXISTS versions (org TEXT NOT NULL, name TEXT NOT NULL, version INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY(org,name,version));
-CREATE TABLE IF NOT EXISTS workspaces (id TEXT PRIMARY KEY, org TEXT NOT NULL REFERENCES orgs(name), owner TEXT NOT NULL, name TEXT NOT NULL, status TEXT NOT NULL, lease BIGINT NOT NULL DEFAULT 0, data TEXT NOT NULL, UNIQUE(org,owner,name));
-CREATE INDEX IF NOT EXISTS workspaces_state ON workspaces(status,lease);
-CREATE INDEX IF NOT EXISTS workspaces_owner ON workspaces(owner,org);
-CREATE TABLE IF NOT EXISTS workspace_shares (username TEXT NOT NULL, workspace TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,PRIMARY KEY(username,workspace));
-CREATE INDEX IF NOT EXISTS shares_workspace ON workspace_shares(workspace);
-CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY, at_time BIGINT NOT NULL, org TEXT NOT NULL, actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, detail TEXT NOT NULL, ip TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS events_org ON events(org,id);
-CREATE INDEX IF NOT EXISTS events_target ON events(org,target,id);
-CREATE INDEX IF NOT EXISTS events_action ON events(org,action,id);
-CREATE TABLE IF NOT EXISTS notifications (id INTEGER PRIMARY KEY, org TEXT NOT NULL, username TEXT NOT NULL, at_time BIGINT NOT NULL, kind TEXT NOT NULL, workspace TEXT NOT NULL, name TEXT NOT NULL, build INTEGER NOT NULL, seen INTEGER NOT NULL DEFAULT 0, UNIQUE(workspace,build,kind));
-CREATE INDEX IF NOT EXISTS notifications_inbox ON notifications(org,username,id);
-CREATE INDEX IF NOT EXISTS notifications_unread ON notifications(org,username) WHERE seen=0;
-CREATE INDEX IF NOT EXISTS notifications_expiry ON notifications(at_time);
-CREATE TABLE IF NOT EXISTS usage (org TEXT NOT NULL, name TEXT NOT NULL, starts BIGINT NOT NULL, seconds BIGINT NOT NULL, PRIMARY KEY(org,name));
-CREATE TABLE IF NOT EXISTS nodes (name TEXT PRIMARY KEY, heartbeat BIGINT NOT NULL);
-CREATE TABLE IF NOT EXISTS oidc_states (id TEXT PRIMARY KEY, expires BIGINT NOT NULL, data TEXT NOT NULL);
-`
 
 func random(n int) string {
 	b := make([]byte, n)
@@ -87,32 +42,9 @@ func check(err error) {
 }
 func now() int64 { return time.Now().Unix() }
 func openStore(dir, dsn string) *Store {
-	pg := dsn != ""
-	driver := "postgres"
-	if !pg {
-		driver = "sqlite3"
-		path, err := filepath.Abs(filepath.Join(dir, "platform.db"))
-		check(err)
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0600)
-		check(err)
-		check(f.Close())
-		dsn = (&url.URL{Scheme: "file", Path: path}).String() + "?_foreign_keys=on&_journal_mode=WAL&_busy_timeout=10000&_synchronous=NORMAL&_txlock=immediate&_cache_size=-4096"
-	}
-	db, err := sql.Open(driver, dsn)
-	check(err)
-	db.SetMaxOpenConns(12)
-	db.SetMaxIdleConns(6)
-	s := &Store{query: query{db, pg}, db: db}
-	s.write(func(q query) {
-		ddl := schema
-		if pg {
-			ddl = strings.ReplaceAll(ddl, "id INTEGER PRIMARY KEY", "id BIGSERIAL PRIMARY KEY")
-		}
-		for _, line := range strings.Split(ddl, ";") {
-			if strings.TrimSpace(line) != "" {
-				q.exec(line)
-			}
-		}
+	s := &Store{}
+	db, err := database.Open(context.Background(), dir, dsn, func(tx database.Queries) error {
+		q := query{tx}
 		if !q.one("SELECT value FROM settings WHERE name='instance'").into(&s.Instance) {
 			s.Instance = random(8)
 			q.exec("INSERT INTO settings(name,value) VALUES('instance',?)", s.Instance)
@@ -134,35 +66,20 @@ func openStore(dir, dsn string) *Store {
 			}
 			q.put("directory_index", "1")
 		}
+		return nil
 	})
+	check(err)
+	s.db = db
+	s.query = query{db.Queries}
 	return s
 }
+
+// Control-plane changes and their audit events commit or roll back together.
 func (s *Store) write(f func(query)) {
-	tx, err := s.db.BeginTx(context.Background(), nil)
-	check(err)
-	defer tx.Rollback()
-	q := query{tx, s.pg}
-	if s.pg {
-		q.exec("SELECT pg_advisory_xact_lock(7411092373)")
-	}
-	f(q)
-	check(tx.Commit())
-}
-func (q query) bind(sql string) string {
-	if !q.pg {
-		return sql
-	}
-	var b strings.Builder
-	n := 0
-	for _, c := range sql {
-		if c == '?' {
-			n++
-			fmt.Fprintf(&b, "$%d", n)
-		} else {
-			b.WriteRune(c)
-		}
-	}
-	return b.String()
+	check(s.db.Write(context.Background(), func(tx database.Queries) error {
+		f(query{tx})
+		return nil
+	}))
 }
 
 type row struct{ *sql.Row }
@@ -175,16 +92,16 @@ func (r row) into(vals ...any) bool {
 	check(err)
 	return true
 }
-func (q query) one(sql string, args ...any) row { return row{q.QueryRow(q.bind(sql), args...)} }
+func (q query) one(sql string, args ...any) row { return row{q.QueryRow(sql, args...)} }
 func (q query) exec(sql string, args ...any) int64 {
-	r, err := q.Exec(q.bind(sql), args...)
+	r, err := q.Exec(sql, args...)
 	check(err)
 	n, err := r.RowsAffected()
 	check(err)
 	return n
 }
 func (q query) each(sql string, args []any, fn func(*sql.Rows)) {
-	rows, err := q.Query(q.bind(sql), args...)
+	rows, err := q.Query(sql, args...)
 	check(err)
 	defer rows.Close()
 	for rows.Next() {
@@ -202,7 +119,7 @@ func (q query) setting(key, fallback string) string {
 	return fallback
 }
 func (q query) put(key, val string) {
-	q.exec("INSERT INTO settings(name,value) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET value=excluded.value", key, val)
+	check(q.PutSetting(key, val))
 }
 func (q query) user(name string) (User, bool) {
 	var raw string
@@ -244,7 +161,7 @@ func (q query) ws(id string) (Workspace, bool) {
 func (q query) save(w Workspace) {
 	w.Access = ""
 	w.Latest = 0
-	q.exec(`INSERT INTO workspaces(id,org,owner,name,status,data) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET owner=excluded.owner,name=excluded.name,status=excluded.status,data=excluded.data`, w.ID, w.Org, w.Owner, w.Name, w.Status, encode(w))
+	check(q.SaveWorkspace(w.ID, w.Org, w.Owner, w.Name, w.Status, encode(w)))
 }
 func (q query) indexShares(w Workspace) {
 	q.exec("DELETE FROM workspace_shares WHERE workspace=?", w.ID)

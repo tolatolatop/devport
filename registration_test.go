@@ -10,7 +10,7 @@ func TestInvitationRegistration(t *testing.T) {
 	exerciseRegistration(t, setup(t))
 }
 
-// Exercise the same invitation transaction on SQLite and PostgreSQL.
+// Exercise the same invitation transaction on every backend.
 func exerciseRegistration(t *testing.T, f *fixture) {
 	t.Helper()
 	const org, email, name = "signup-lab", "signup@example.test", "signup"

@@ -14,4 +14,4 @@
 
 [go.mod](go.mod) and [go.sum](go.sum) identify Go modules and pinned versions. The source tree contains no vendored Go module code. Use `go version -m bin/devport` and `go list -m all` to inspect dependencies. Anyone distributing a compiled build should retain the relevant license notices for linked dependencies.
 
-Docker, workspace images, OpenSSH, PostgreSQL, Git, Chromium and the optional Coder comparison executable are separate programs provided by the operator. No Coder server, enterprise package, product key, workspace image or model is distributed here. Third-party project and product names identify integrations and compatibility targets.
+Docker, workspace images, OpenSSH, PostgreSQL, MySQL, Git, Chromium and the optional Coder comparison executable are separate programs provided by the operator. No Coder server, enterprise package, product key, workspace image or model is distributed here. Third-party project and product names identify integrations and compatibility targets.

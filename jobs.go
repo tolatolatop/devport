@@ -118,7 +118,7 @@ func (a *App) build(parent context.Context, w Workspace) {
 			current.Status = "running"
 			current.Started = now()
 			current.Active = now()
-			q.exec("INSERT INTO usage(org,name,starts,seconds) VALUES(?,?,1,0) ON CONFLICT(org,name) DO UPDATE SET starts=usage.starts+1", w.Org, w.Template.Name)
+			check(q.RecordStart(w.Org, w.Template.Name))
 			if current.Owner != "" {
 				u, found := q.user(current.Owner)
 				o, _ := q.org(w.Org)
@@ -216,7 +216,7 @@ func (a *App) maintain(ctx context.Context) {
 	var running []Workspace
 	a.write(func(q query) {
 		ts := now()
-		q.exec("INSERT INTO nodes(name,heartbeat) VALUES(?,?) ON CONFLICT(name) DO UPDATE SET heartbeat=excluded.heartbeat", a.cfg.Node, ts)
+		check(q.Heartbeat(a.cfg.Node, ts))
 		if a.cfg.Mode == "api" || a.cfg.Mode == "proxy" {
 			return
 		}

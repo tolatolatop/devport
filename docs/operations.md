@@ -7,7 +7,7 @@
     │
     ├── 控制台、API、终端与 SSH 通道 ─── DevPort API ─┐
     └── 每个工作区端口独立域名 ─────────── DevPort Proxy ─┤
-                                                        ├── SQLite 或 PostgreSQL
+                                                        ├── SQLite / PostgreSQL / MySQL 5.7
                                     DevPort Worker ─────┘
 
 API / Proxy / Worker ── Unix socket 或 mTLS ── Docker Engine
@@ -28,7 +28,7 @@ API / Proxy / Worker ── Unix socket 或 mTLS ── Docker Engine
 | `DP_APP_HOST` | `localhost:3170` | 应用域名后缀，包含非标准端口，不含协议、路径和通配符 |
 | `DP_DATA` | `data` | 私有数据目录。请保持目录权限 0700 |
 | `DP_ADMIN_PASSWORD` | 留空自动生成 | 仅在首次初始化空库时使用 |
-| `DP_DATABASE_URL` | 留空使用 SQLite | PostgreSQL 连接串。多节点共享，外部数据库建议配置 `sslmode=verify-full` |
+| `DP_DATABASE_URL` | 留空使用 SQLite | 选择 SQLite、PostgreSQL 或 MySQL 5.7，详见[数据库配置](#数据库配置) |
 | `DP_MODE` | `all` | 可选 `all`、`api`、`worker`、`proxy` |
 | `DP_NODE` | 角色加随机后缀 | 每个进程唯一的节点标识 |
 | `DP_DOCKER_HOST` | `unix:///var/run/docker.sock` | 本地区域引擎，支持绝对 Unix 套接字路径或 `https://host:2376` |
@@ -41,6 +41,24 @@ API / Proxy / Worker ── Unix socket 或 mTLS ── Docker Engine
 
 `-workers` 默认 3，范围 1 至 64。`-session-hours` 默认 12，范围 1 至 720。请通过受保护的环境文件或密钥管理器提供秘密，避免将连接串和令牌写入命令历史、URL 或仓库。
 
+## 数据库配置
+
+服务启动时从 `DP_DATABASE_URL` 选择数据库。站点管理员可以在「站点设置」或 `GET /api/status` 的 `database` 字段确认当前类型。三种模式共用一个可执行文件。
+
+| 类型 | 连接配置 | 初始化 |
+| --- | --- | --- |
+| SQLite | 留空或 `sqlite://`，也可指定 `sqlite:///srv/devport/platform.db` | 默认文件位于 `DP_DATA/platform.db`，新文件权限为 0600。自定义绝对路径时需提前创建父目录 |
+| PostgreSQL | `postgresql://devport:password@pg.example.com:5432/devport?sslmode=verify-full` | 兼容 `postgres://` 和原有的 lib/pq 键值连接串。准备专用数据库或 schema |
+| MySQL 5.7 | `mysql://devport:password@mysql.example.com:3306/devport?tls=true&timeout=5s` | 默认端口 3306，使用 InnoDB 和 `utf8mb4`。可用 `CREATE DATABASE devport CHARACTER SET utf8mb4 COLLATE utf8mb4_bin` 建库 |
+
+示例中的 `password` 是占位符。URL 用户名和密码中的特殊字符需做百分号编码，例如 `@` 写成 `%40`、`/` 写成 `%2F`。远程连接请配置受信任的数据库证书。MySQL 的 `tls=true` 和 PostgreSQL 的 `sslmode=verify-full` 需要能验证服务器证书和主机名。
+
+MySQL 连接可设置 `timeout`、`readTimeout`、`writeTimeout` 等驱动参数。程序统一使用 `utf8mb4_bin` 排序规则和 `clientFoundRows=true`，确保更新相同内容时也能识别已有记录。连接串不接受 `autocommit`、`foreign_key_checks` 等服务器变量。
+
+外部数据库账号需要在目标库内建表、创建索引和外键以及读写数据的权限。程序启动时按需创建表，保留原有 SQLite 和 PostgreSQL 数据。MySQL 5.7 的建表操作会单独提交，若初始化中断，可修复问题后重新启动。首次使用空库时请提供 `DP_ADMIN_PASSWORD`，或确保私有目录中无旧的 `admin_password` 文件。
+
+仅修改连接串不会搬移旧库的账号、工作区或部署标识。已有站点切换到另一种数据库前，需单独备份、迁移并验证数据，所有节点应一起切换。
+
 ## 单机和远程访问
 
 - 单机直接执行 `make run`。本机浏览器需要支持 `*.localhost` 回环解析。通过 SSH 端口转发访问时，控制台和应用端口需一起可达。
@@ -51,7 +69,7 @@ API / Proxy / Worker ── Unix socket 或 mTLS ── Docker Engine
 
 ## 多实例和构建节点
 
-先准备空的 PostgreSQL 库或专用 schema，账号应有建表权限。所有副本使用一致的 `DP_DATABASE_URL`、`DP_URL`、`DP_APP_HOST`、区域映射及认证配置。每个进程使用不同的 `DP_NODE`。共享会话和构建状态由数据库保存。API 节点应通过密钥管理器挂载相同的 SSH 主机私钥 `DP_DATA/ssh_host_key`，避免 OpenSSH 在切换副本后报告主机密钥变化。
+跨主机部署时，让所有副本连接同一个可写的 PostgreSQL 或 MySQL 5.7 数据库，使用一致的 `DP_DATABASE_URL`、`DP_URL`、`DP_APP_HOST`、区域映射及认证配置。每个进程使用不同的 `DP_NODE`。共享会话和构建状态由数据库保存。API 节点应通过密钥管理器挂载相同的 SSH 主机私钥 `DP_DATA/ssh_host_key`，避免 OpenSSH 在切换副本后报告主机密钥变化。
 
 | 模式 | 行为 |
 | --- | --- |
@@ -82,7 +100,7 @@ export DP_REGIONS='{"east":{"host":"https://docker-east.example.net:2376","cert_
 
 备份需要同时覆盖以下三部分。
 
-1. 元数据。SQLite 可在本机用 `sqlite3 data/platform.db ".backup '/private/backup/platform.db'"`，提前准备受保护的备份目录。PostgreSQL 使用自己的快照或 `pg_dump`。在线运行时避免只复制 SQLite 主文件而漏掉 WAL。
+1. 元数据。SQLite 可在本机用 `sqlite3 data/platform.db ".backup '/private/backup/platform.db'"`，提前准备受保护的备份目录。在线运行时避免只复制 SQLite 主文件而漏掉 WAL。PostgreSQL 可使用 `pg_dump`，MySQL 可使用 `mysqldump --single-transaction`，也可使用数据库快照。
 2. Docker 命名卷。暂停应用写入或停止对应工作区，按部署和工作区标签筛选后使用存储系统的卷快照。备份卷内的项目文件和 DSH Home。
 3. SSH 主机私钥、外部 OAuth 数据加密密钥和配置。与数据库备份分开保存并限制权限。
 

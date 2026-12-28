@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"runtime"
 	"time"
+
+	"github.com/tolatolatop/devport/internal/database"
 )
 
 type usage struct {
@@ -26,11 +28,9 @@ func (a *App) metricsRoutes() {
 		for name := range i.Org.Templates {
 			results[name] = &usage{Name: name}
 		}
-		a.each("SELECT name,starts,seconds FROM usage WHERE org=?", []any{i.Org.Name}, func(row *sql.Rows) {
-			var u usage
-			check(row.Scan(&u.Name, &u.Starts, &u.Seconds))
-			results[u.Name] = &u
-		})
+		check(a.EachUsage(i.Org.Name, func(_, name string, starts, seconds int64) {
+			results[name] = &usage{Name: name, Starts: starts, Seconds: seconds}
+		}))
 		for _, w := range a.inOrg(i.Org.Name) {
 			u := results[w.Template.Name]
 			u.Count++
@@ -57,7 +57,8 @@ func (a *App) metricsRoutes() {
 		}
 		nodes := map[string]int64{}
 		a.each("SELECT name,heartbeat FROM nodes WHERE heartbeat>?", []any{now() - 45}, func(row *sql.Rows) { var name string; var at int64; check(row.Scan(&name, &at)); nodes[name] = at })
-		return map[string]any{"postgres": a.pg, "regions": regions, "nodes": nodes, "node": a.cfg.Node, "workers": a.cfg.Workers, "requests": a.requests.Load(), "goroutines": runtime.NumGoroutine()}
+		kind := a.db.Kind()
+		return map[string]any{"database": kind, "postgres": kind == database.Postgres, "regions": regions, "nodes": nodes, "node": a.cfg.Node, "workers": a.cfg.Workers, "requests": a.requests.Load(), "goroutines": runtime.NumGoroutine()}
 	})
 	a.mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
 		if !match(a.cfg.Metrics, bearer(r)) {
@@ -73,11 +74,8 @@ func (a *App) metricsRoutes() {
 			check(row.Scan(&org, &status, &n))
 			fmt.Fprintf(w, "devport_workspaces{org=%q,status=%q} %d\n", org, status, n)
 		})
-		a.each("SELECT org,name,starts,seconds FROM usage", nil, func(row *sql.Rows) {
-			var org, name string
-			var starts, seconds int64
-			check(row.Scan(&org, &name, &starts, &seconds))
+		check(a.EachUsage("", func(org, name string, starts, seconds int64) {
 			fmt.Fprintf(w, "devport_starts_total{org=%q,template=%q} %d\ndevport_completed_seconds_total{org=%q,template=%q} %d\n", org, name, starts, org, name, seconds)
-		})
+		}))
 	})
 }

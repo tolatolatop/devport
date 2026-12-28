@@ -154,7 +154,7 @@ func (a *App) gitCallback(w http.ResponseWriter, r *http.Request) {
 	a.write(func(q query) {
 		i, ok := q.session(s.Session, s.Org, remote(r))
 		must(ok && i.browser())
-		q.exec("INSERT INTO git_links(username,provider,payload) VALUES(?,?,?) ON CONFLICT(username,provider) DO UPDATE SET payload=excluded.payload", i.Name, p.ID, a.encrypted(p, i.Name, token))
+		check(q.SaveGitLink(i.Name, p.ID, a.encrypted(p, i.Name, token)))
 		q.event(i, "git.link", p.ID, "")
 	})
 	http.Redirect(w, r, "/#profile", http.StatusSeeOther)

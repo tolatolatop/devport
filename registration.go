@@ -26,16 +26,15 @@ func (a *App) registrationRoutes() {
 		name, email := strings.ToLower(strings.TrimSpace(in.Name)), strings.ToLower(strings.TrimSpace(in.Email))
 		valid(slug.MatchString(name) && validEmail(email), "请检查用户名和邮箱")
 		token := digest(in.Invite)
-		var org string
-		require(len(in.Invite) == 64 && a.one("SELECT org FROM invitations WHERE token=? AND email=? AND expires>?", token, email, now()).into(&org), 403, "邀请无效或过期")
+		var org, issuer string
+		require(len(in.Invite) == 64 && a.one("SELECT org,issuer FROM invitations WHERE token=? AND email=? AND expires>?", token, email, now()).into(&org, &issuer), 403, "邀请无效或过期")
 		// Hash outside the transaction, then consume the invitation atomically.
 		release := a.cpuSlot()
 		defer release()
 		hash := hashPassword(in.Password)
 		u := User{Name: name, Email: email, Source: "local", Created: now()}
 		a.write(func(q query) {
-			var issuer string
-			require(q.one("DELETE FROM invitations WHERE token=? AND email=? AND expires>? RETURNING issuer", token, email, now()).into(&issuer), 403, "邀请无效或过期")
+			require(q.exec("DELETE FROM invitations WHERE token=? AND org=? AND issuer=? AND email=? AND expires>?", token, org, issuer, email, now()) == 1, 403, "邀请无效或过期")
 			admin, ok := q.user(issuer)
 			must(ok && admin.Admin && !admin.Disabled)
 			var existing string

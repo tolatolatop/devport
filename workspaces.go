@@ -47,7 +47,7 @@ func (q query) shutdownUser(name, org string) {
 }
 func (q query) transition(i Identity, w *Workspace, status, reason string) {
 	if w.Status == "running" && w.Started > 0 {
-		q.exec("UPDATE usage SET seconds=seconds+? WHERE org=? AND name=?", max(now()-w.Started, 0), w.Org, w.Template.Name)
+		check(q.AddSeconds(w.Org, w.Template.Name, max(now()-w.Started, 0)))
 	}
 	w.Build++
 	w.Status = status

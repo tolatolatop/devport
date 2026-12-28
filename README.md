@@ -8,7 +8,7 @@ DevPort 是参考 Coder 工作区使用方式独立编写的项目。它直接�
 
 ## 在本机运行
 
-需要 Linux 或 WSL2、Go 1.26 及以上、C 编译器、Make、gzip 和一个可访问的 Linux Docker Engine。构建使用 CGO 编译 SQLite。首次构建需要下载 Go 模块或预置模块缓存。运行时无需 Node.js、Terraform、外部 PostgreSQL 或公共 CDN。
+需要 Linux 或 WSL2、Go 1.26 及以上、C 编译器、Make、gzip 和一个可访问的 Linux Docker Engine。构建使用 CGO 编译 SQLite。首次构建需要下载 Go 模块或预置模块缓存。默认运行时无需 Node.js、Terraform、外部数据库或公共 CDN。
 
 ```sh
 git clone https://github.com/tolatolatop/devport.git
@@ -33,9 +33,21 @@ make build
 
 默认网络为 `none`，容器内的服务通过 Docker exec 通道访问。需要让容器直接访问外部模型、代码仓库或包源时，请先确认网络策略，再在模板里显式开启桥接网络并升级工作区。
 
+## 选择数据库
+
+同一个程序支持三种数据库，通过 `DP_DATABASE_URL` 选择。留空时继续使用 `DP_DATA/platform.db`，已有 PostgreSQL 连接串也可直接使用。
+
+| 数据库 | `DP_DATABASE_URL` 示例 |
+| --- | --- |
+| SQLite | 留空，或 `sqlite:///srv/devport/platform.db` |
+| PostgreSQL | `postgres://devport:password@pg.example.com:5432/devport?sslmode=verify-full` |
+| MySQL 5.7 | `mysql://devport:password@mysql.example.com:3306/devport?tls=true` |
+
+外部数据库需先建库，程序启动时自动建表。连接串指向另一个库时不会自动迁移数据。配置、权限和多节点部署见[部署与维护](docs/operations.md#数据库配置)。
+
 ## 用 API 跑通一次对话
 
-运行 `make api-test` 即可依次启动临时服务、注册受邀用户、登录、启动 DSH 工作区、配置模型、发送消息并停止工作区。需要本机已有上表中的 DSH 镜像。用例通过真实 HTTP 接口操作，只有最后一段到模型厂商的请求使用测试替身，结束时自动删除临时工作区和卷。
+运行 `make api-test` 即可依次启动临时服务、注册受邀用户、登录、启动 DSH 工作区、配置模型、发送消息并停止工作区。需要本机已有内置模板 `dsh-test` 使用的镜像。用例通过真实 HTTP 接口操作，只有最后一段到模型厂商的请求使用测试替身，结束时自动删除临时工作区和卷。
 
 要通过 DeepSeek 验证真实回复，请单独运行 `make api-live` 并按提示输入临时密钥。该命令会产生模型调用费用。DSH 模板须显式启用消息 API，测试会自动完成此设置。容器仍使用 `none` 网络，控制面仅在所有者授权后向 DeepSeek 提交对话文本。详见 [七步请求和断言](docs/api-flow.md) 与 [Go 用例](api_flow_test.go)。
 
@@ -66,7 +78,7 @@ ssh -o 'ProxyCommand=devport ssh-stdio %h' sandbox
 ## 适用范围
 
 - 个人和小团队可在一台 Docker 主机上离线使用 SQLite 版本。
-- 团队可以切换到 PostgreSQL，分开部署 API、构建进程与应用代理，使用 OIDC、SCIM 用户与组同步、服务账号、多组织角色、组权限、审计和资源配额。
+- 团队可以使用 PostgreSQL 或 MySQL 5.7，分开部署 API、构建进程与应用代理，使用 OIDC、SCIM 用户与组同步、服务账号、多组织角色、组权限、审计和资源配额。
 - 模板支持命令行、DSH、自定义 Web 服务、版本发布、预构建和强制更新。浏览器应用按工作区和端口分配独立域名。
 - 运行控制面需要访问 Docker 守护进程。请只在可信管理主机运行，为不互信的租户安排独立 Docker 节点和隔离边界。请勿直接暴露默认 HTTP 配置。
 
@@ -78,10 +90,11 @@ make check
 make api-test
 make integration
 make postgres-test
+make mysql-test
 make benchmark
 ```
 
-真实集成测试需要上述本地镜像和 `postgres:17-alpine`。浏览器和分离进程验收见 [验证与基准](docs/validation.md)。本机在空工作区、登录后单连接查询的三轮测试中，使用 PostgreSQL 的 DevPort 请求中位延迟约 1.40 ms，默认 SQLite 约 0.35 ms。平台负载、接口内容和宿主环境都会影响结果。
+外部数据库测试分别使用本地镜像 `postgres:17-alpine` 和 `mysql:5.7`。浏览器和分离进程验收见 [验证与基准](docs/validation.md)。本机在空工作区、登录后单连接查询的三轮测试中，使用 PostgreSQL 的 DevPort 请求中位延迟约 1.40 ms，默认 SQLite 约 0.35 ms。平台负载、接口内容和宿主环境都会影响结果。
 
 ## 文档
 

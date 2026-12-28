@@ -10,9 +10,10 @@
 | `make api-test` | [七步 API 操作](api-flow.md)、邀请注册、普通用户权限、真实 DSH 会话、单次模拟推理与回合校验、停止后拒绝发消息、删除资源 |
 | `make api-live` | 使用独立服务进程和临时密钥，真实调用一次 `deepseek-flash`，核对 Harness 中的回复和随机校验串 |
 | `make integration` | 本地 DSH 镜像、容器就绪、无会话 401、DSH 原生登录 303、认证 HTML 200、重建后双卷持久化、临时资源删除 |
-| `make postgres-test` | 全新 PostgreSQL 17 上两个独立数据库连接池共享会话、配额、构建租约和租约恢复，另验证目录同步、组成员事务回滚、邀请注册并发及席位上限。结束后停止临时数据库 |
+| `make test`、`make postgres-test`、`make mysql-test` | 分别使用 SQLite、PostgreSQL 17 和 MySQL 5.7 运行同一组双连接池测试。覆盖共享会话、并发配额、构建租约与恢复、外键级联、目录同步、事务回滚、邀请并发注册、通知去重、用量统计与唯一键冲突 |
 | `make browser-test` | Chromium 登录、角色和组、策略、创建 DSH、未读通知与清除、终端输入与断开、应用独立 Cookie、WebSocket 数据帧、默认项目、SSH、持久化、手机布局、Alpine、批量停止与清理 |
 | `DP_TEST_SPLIT=1 make browser-test` | 同一台主机上 API、构建进程和应用代理分开运行，通过同一测试库协作 |
+| `DP_TEST_SPLIT=1 make postgres-browser-test`、`DP_TEST_SPLIT=1 make mysql-browser-test` | 在独立的临时 PostgreSQL 或 MySQL 库上运行浏览器流程，同时检查管理页和 `/api/status` 的数据库类型 |
 
 `go test ./...` 包含本地模拟 OIDC 提供方的签名和 PKCE 验证、一次性回调、组织角色变动、Git OAuth 加密存储与隔离，以及本地临时 HTTPS Git 仓库的克隆测试。需要系统 Git 和 `git-http-backend` 才会执行最后一项。
 
@@ -26,7 +27,9 @@ make browser-test
 DP_TEST_SPLIT=1 make browser-test
 ```
 
-测试会使用本机 Docker，预先准备 `alpine:latest` 和 README 中列出的 DSH 镜像。PostgreSQL 测试另需 `openssl` 和 `postgres:17-alpine`。如因异常退出而未清理完，脚本会保留并提示独立的数据目录。请核对测试部署 ID 后再清理，切勿按通用名前缀批量删除主机资源。
+浏览器测试会使用本机 Docker，预先准备 `alpine:latest` 和 README 中列出的 DSH 镜像。如因异常退出而未清理完，脚本会保留并提示独立的数据目录。请核对测试部署 ID 后再清理，切勿按通用名前缀批量删除主机资源。
+
+外部数据库测试需 `openssl` 和相应的本地 Docker 镜像 `postgres:17-alpine` 或 `mysql:5.7`。脚本生成随机密码，使用随机回环端口，退出时停止并删除临时容器。直接运行 `go test` 时请将 `DP_TEST_DATABASE_URL` 留空，除非已为测试单独准备可丢弃的空库。
 
 ## 控制面基准
 
@@ -73,6 +76,7 @@ go test -run '^$' -bench WorkspaceVisibility -benchmem -benchtime 1s -count=2 .
 ```sh
 go test -run '^$' -bench '^BenchmarkAppAuthorization$' -benchmem -count=2 .
 DP_TEST_BENCH=1 make postgres-test
+DP_TEST_BENCH=1 make mysql-test
 ```
 
 ## 未覆盖的场景

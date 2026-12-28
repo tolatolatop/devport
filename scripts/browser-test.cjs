@@ -19,6 +19,10 @@ async function reserve() {
   return addr
 }
 async function run() {
+  const backend = process.argv[2] || 'sqlite'
+  const database = { sqlite: 'SQLite', mysql: 'MySQL', postgres: 'PostgreSQL' }[backend]
+  const source = backend === 'sqlite' ? '' : process.env.DP_TEST_DATABASE_URL
+  assert(database && (backend === 'sqlite' || source?.startsWith(backend + '://')), 'missing isolated test database')
   const addr = await reserve()
   const url = 'http://' + addr
   const split = process.env.DP_TEST_SPLIT === '1'
@@ -32,6 +36,7 @@ async function run() {
     DP_ADMIN_PASSWORD: password,
     DP_URL: url,
     DP_DATA: data,
+    DP_DATABASE_URL: source,
     DP_LISTEN: addr,
   }
   env.DP_APP_HOST = 'localhost:' + appAddr.split(':')[1]
@@ -124,7 +129,13 @@ async function run() {
     await act('policy-edit')
     await p.locator('[name=log_commands]').check()
     await save()
-    for (const k of ['site', 'insights', 'audit', 'profile', 'templates']) await visit(k)
+    await visit('site')
+    const status = JSON.parse(cli('api', 'GET', '/api/status'))
+    assert.equal(status.database, backend)
+    assert.equal(status.postgres, backend === 'postgres')
+    await p.locator('.sysline').filter({ hasText: database }).waitFor()
+    console.log('PASS administration page and /api/status', database)
+    for (const k of ['insights', 'audit', 'profile', 'templates']) await visit(k)
     await p.locator('[data-action="template-edit"][data-id="alpine"]').click()
     const modelAPI = p.locator('dialog [name="model_api"]')
     assert(await modelAPI.isHidden())

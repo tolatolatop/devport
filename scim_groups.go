@@ -40,7 +40,7 @@ func (q query) scimGroup(actor Identity, s *scimResource, method string) {
 		selected[ref.Value] = true
 	}
 	// Validate in batches to avoid a database round trip per member, while
-	// keeping bind parameter counts below both engines' limits.
+	// keeping bind parameter counts below each engine's limit.
 	for batch := range slices.Chunk(s.Members, 500) {
 		args := make([]any, len(batch))
 		for n, m := range batch {

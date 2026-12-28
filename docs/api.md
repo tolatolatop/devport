@@ -121,4 +121,6 @@ with urllib.request.urlopen(req, timeout=10) as response:
 
 ## 监控
 
-`GET /healthz` 检查控制面数据库。`GET /metrics` 返回 Prometheus 文本。`GET /api/status` 返回数据库类型、区域状态和节点心跳。`GET /api/insights` 汇总模板运行时长、启动次数、配额和预构建库存。`GET /api/audit` 支持 `actor`、`action`、`target` 精确匹配，`limit` 最多 1,000 条，下一页传入上页最后一条的 `id` 作为 `before`。
+`GET /healthz` 检查控制面数据库。`GET /metrics` 返回 Prometheus 文本。`GET /api/status` 向站点管理员返回数据库类型、区域状态和节点心跳。`database` 字段取值为 `sqlite`、`postgres` 或 `mysql`。保留的 `postgres` 布尔字段仅在使用 PostgreSQL 时为 `true`。响应不含连接串。
+
+`GET /api/insights` 汇总模板运行时长、启动次数、配额和预构建库存。`GET /api/audit` 支持 `actor`、`action`、`target` 精确匹配，`limit` 最多 1,000 条，下一页传入上页最后一条的 `id` 作为 `before`。

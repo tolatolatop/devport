@@ -14,7 +14,7 @@
 | 站内通知 | 构建就绪、失败、停止、休眠、删除和定时启动配额不足，分页查阅及标记已读 | 仅工作区所有者可在对应组织查阅，按工作区构建和事件类型去重，保留 30 天。未配置外部消息渠道 |
 | 审计 | 账号、组织、模板、工作区构建、应用访问、终端及 SSH 连接事件，审计查询和 JSON 导出 | 显式执行的命令正文需开启记录。交互式 PTY 默认只记连接起止，无按键录制、DSH 提示词拦截或完整会话录像 |
 | 外部集成 | 多个 Git OAuth2 服务、PKCE、加密的外部令牌、授权后克隆到个人工作区 | 需管理员配置和可信的可联网镜像。只提供按需 HTTPS 克隆 |
-| 部署 | SQLite、PostgreSQL、多副本调度、独立构建进程和代理、多个 mTLS Docker 区域、品牌名与公告 | 不内置 PostgreSQL 集群、全球中继网络、Terraform、Kubernetes 编排或任意外部工作区 Agent |
+| 部署 | SQLite、PostgreSQL、MySQL 5.7、多副本调度、独立构建进程和代理、多个 mTLS Docker 区域、品牌名与公告 | 不内置数据库集群、全球中继网络、Terraform、Kubernetes 编排或任意外部工作区 Agent |
 | AI 开发 | DeepSeek Harness Web 免手填启动令牌、持久化项目和配置、可选的 [DeepSeek 文本消息接口](api-flow.md)，可通过模板运行其他 Web 工具 | 未实现 Coder Agents、AI Bridge、模型计费、提示词审计或原厂商业支持 |
 
 ## 权限模型

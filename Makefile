@@ -30,13 +30,16 @@ integration: $(RELAY)
 clean:
 	rm -f bin/devport bin/api-flow.test $(RELAY)
 
-.PHONY: postgres-test
-postgres-test: $(RELAY)
-	GO=$(GO) ./scripts/test-postgres.sh
+.PHONY: postgres-test mysql-test
+postgres-test mysql-test: $(RELAY)
+	GO=$(GO) ./scripts/test-database.sh $(@:-test=)
 
-.PHONY: browser-test
+.PHONY: browser-test postgres-browser-test mysql-browser-test
 browser-test: build
 	node scripts/browser-test.cjs
+
+postgres-browser-test mysql-browser-test: build
+	./scripts/test-database.sh $(@:-browser-test=) browser
 
 .PHONY: benchmark
 benchmark: build
