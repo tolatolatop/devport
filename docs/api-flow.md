@@ -1,6 +1,6 @@
 # 七步 API 用例
 
-[主用例](../api_flow_test.go)按顺序发出 HTTP 请求并检查状态码、工作区所有者、Harness 会话 ID 和模型回复。[辅助代码](../api_flow_fixture_test.go)负责启动服务、轮询状态和清理资源。无需提前创建账号或启动 DevPort。
+[主用例](../internal/app/api_flow_test.go)按顺序发出 HTTP 请求并检查状态码、工作区所有者、Harness 会话 ID 和模型回复。[辅助代码](../internal/app/api_flow_fixture_test.go)负责启动服务、轮询状态和清理资源。无需提前创建账号或启动 DevPort。
 
 ## 运行
 

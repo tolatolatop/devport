@@ -62,7 +62,7 @@ DP_URL=https://dev.example.com DP_APP_HOST=apps.example.net \
 
 运行 `make api-test` 即可依次启动临时服务、注册受邀用户、登录、启动 DSH 工作区、配置模型、发送消息并停止工作区。需要本机已有内置模板 `dsh-test` 使用的镜像。用例通过真实 HTTP 接口操作，只有最后一段到模型厂商的请求使用测试替身，结束时自动删除临时工作区和卷。
 
-要通过 DeepSeek 验证真实回复，请单独运行 `make api-live` 并按提示输入临时密钥。该命令会产生模型调用费用。DSH 模板须显式启用消息 API，测试会自动完成此设置。容器仍使用 `none` 网络，控制面仅在所有者授权后向 DeepSeek 提交对话文本。详见 [七步请求和断言](docs/api-flow.md) 与 [Go 用例](api_flow_test.go)。
+要通过 DeepSeek 验证真实回复，请单独运行 `make api-live` 并按提示输入临时密钥。该命令会产生模型调用费用。DSH 模板须显式启用消息 API，测试会自动完成此设置。容器仍使用 `none` 网络，控制面仅在所有者授权后向 DeepSeek 提交对话文本。详见 [七步请求和断言](docs/api-flow.md) 与 [Go 用例](internal/app/api_flow_test.go)。
 
 ## 命令行
 
@@ -94,6 +94,16 @@ ssh -o 'ProxyCommand=devport ssh-stdio %h' sandbox
 - 团队可以使用 PostgreSQL 或 MySQL 5.7，分开部署 API、构建进程与应用代理，使用 OIDC、SCIM 用户与组同步、服务账号、多组织角色、组权限、审计和资源配额。
 - 模板支持命令行、DSH、自定义 Web 服务、版本发布、预构建和强制更新。浏览器应用按工作区和端口分配独立域名。
 - 直接操作 Docker 的单机进程或 slave 需要 Docker 管理权限。请只在可信管理主机运行，为不互信的租户安排独立 Docker 节点和隔离边界。请勿直接暴露默认 HTTP 配置。
+
+## 源码目录
+
+- `main.go` 是 DevPort 入口，负责分派服务端和 CLI 命令。
+- `internal/app/` 包含服务启动、HTTP API、工作区管理、身份认证、CLI 和对应测试。
+- `internal/database/` 管理数据库适配和表结构，`internal/engine/` 管理容器。
+- `internal/slave/` 和 `internal/deploy/` 分别负责计算节点运行和 SSH 部署。
+- `cmd/relay/` 和 `cmd/slave/` 是容器转发程序和独立计算节点程序的入口。
+- `web/` 存放前端资源。新增资源类型或子目录时，请同步检查 `web/embed.go` 的嵌入规则。
+- `scripts/` 存放集成测试和基准脚本，`docs/` 存放使用与运维文档。
 
 ## 测试与性能
 

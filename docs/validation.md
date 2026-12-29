@@ -29,7 +29,7 @@ DP_TEST_SPLIT=1 make browser-test
 
 浏览器测试会使用本机 Docker，预先准备 `alpine:latest` 和 README 中列出的 DSH 镜像。如因异常退出而未清理完，脚本会保留并提示独立的数据目录。请核对测试部署 ID 后再清理，切勿按通用名前缀批量删除主机资源。
 
-外部数据库测试需 `openssl` 和相应的本地 Docker 镜像 `postgres:17-alpine` 或 `mysql:5.7`。脚本生成随机密码，使用随机回环端口，退出时停止并删除临时容器。直接运行 `go test` 时请将 `DP_TEST_DATABASE_URL` 留空，除非已为测试单独准备可丢弃的空库。
+外部数据库测试需 `openssl` 和相应的本地 Docker 镜像 `postgres:17-alpine` 或 `mysql:5.7`。脚本生成随机密码，使用随机回环端口，退出时停止并删除临时容器。直接运行 `go test ./internal/app` 时请将 `DP_TEST_DATABASE_URL` 留空，除非已为测试单独准备可丢弃的空库。
 
 ## 计算节点验收
 
@@ -72,10 +72,10 @@ python3 scripts/benchmark.py --coder /path/to/coder --rounds 3
 
 ## 工作区列表查询
 
-`benchmark_test.go` 在同一 SQLite 组织插入 1,000 个工作区，请求用户拥有其中 4 个，并获准查看另外 2 个。对照路径全量反序列化后执行权限判断。索引路径先按所有者与共享索引筛选，再执行相同权限判断。两者均验证恰好返回 6 个。
+`internal/app/benchmark_test.go` 在同一 SQLite 组织插入 1,000 个工作区，请求用户拥有其中 4 个，并获准查看另外 2 个。对照路径全量反序列化后执行权限判断。索引路径先按所有者与共享索引筛选，再执行相同权限判断。两者均验证恰好返回 6 个。
 
 ```sh
-go test -run '^$' -bench WorkspaceVisibility -benchmem -benchtime 1s -count=2 .
+go test -run '^$' -bench WorkspaceVisibility -benchmem -benchtime 1s -count=2 ./internal/app
 ```
 
 在本次两轮进程内微基准中，全量过滤为 2.86–2.97 ms，索引筛选为 26.1–26.2 µs。含鉴权和 JSON 响应的处理器为 52.4–53.1 µs，不包含 TCP 延迟。该项只比较 DevPort 内部实现。
@@ -90,7 +90,7 @@ go test -run '^$' -bench WorkspaceVisibility -benchmem -benchtime 1s -count=2 .
 | PostgreSQL 17 | 1.69–1.72 ms | 0.82–0.84 ms | 152 → 86 |
 
 ```sh
-go test -run '^$' -bench '^BenchmarkAppAuthorization$' -benchmem -count=2 .
+go test -run '^$' -bench '^BenchmarkAppAuthorization$' -benchmem -count=2 ./internal/app
 DP_TEST_BENCH=1 make postgres-test
 DP_TEST_BENCH=1 make mysql-test
 ```

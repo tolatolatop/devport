@@ -57,13 +57,13 @@ postgres-browser-test mysql-browser-test: build
 
 .PHONY: benchmark
 benchmark: build
-	$(GO) test -run '^$$' -bench WorkspaceVisibility -benchmem .
+	$(GO) test -run '^$$' -bench WorkspaceVisibility -benchmem ./internal/app
 	python3 scripts/benchmark.py
 
 .PHONY: api-test api-live
 api-test: $(SLAVE)
-	DP_TEST_API=offline $(GO) test -v -count=1 -run '^TestAPIFlow$$' -timeout 6m .
+	DP_TEST_API=offline $(GO) test -v -count=1 -run '^TestAPIFlow$$' -timeout 6m ./internal/app
 
 api-live: build
-	$(GO) test -c -o bin/api-flow.test .
+	$(GO) test -c -o bin/api-flow.test ./internal/app
 	DP_TEST_API=live ./bin/api-flow.test -test.v -test.run '^TestAPIFlow$$' -test.timeout 6m

@@ -42,7 +42,7 @@ if [[ "${2:-}" == browser ]]; then
   node scripts/browser-test.cjs "$1"
   exit 0
 fi
-"${GO:-go}" test -v -count=1 -run '^TestDatabaseReplicas$' .
+"${GO:-go}" test -v -count=1 -run '^TestDatabaseReplicas$' ./internal/app
 if [[ "${DP_TEST_BENCH:-0}" == 1 ]]; then
-  "${GO:-go}" test -run '^$' -bench '^BenchmarkAppAuthorization$' -benchmem -count=2 .
+  "${GO:-go}" test -run '^$' -bench '^BenchmarkAppAuthorization$' -benchmem -count=2 ./internal/app
 fi
