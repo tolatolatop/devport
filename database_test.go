@@ -115,6 +115,7 @@ func TestDatabaseReplicas(t *testing.T) {
 	if replica.one("SELECT 1 FROM grants WHERE token=?", grant).into(&n) {
 		t.Fatal("revoked session did not cascade to grants")
 	}
+	t.Run("slave assignments", func(t *testing.T) { exerciseSlaveAssignments(t, replica) })
 	t.Run("directory", func(t *testing.T) { exerciseDirectory(t, setupAt(t, dsn)) })
 	t.Run("inbox", func(t *testing.T) { exerciseInbox(t, setupAt(t, dsn)) })
 	t.Run("registration", func(t *testing.T) { exerciseRegistration(t, setupAt(t, dsn)) })
@@ -224,4 +225,53 @@ func exerciseUniqueKeys(t *testing.T, s *Store) {
 	if s.one("SELECT 1 FROM workspace_shares WHERE workspace=?", w.ID).into(&n) {
 		t.Fatal("workspace removal did not cascade to shares")
 	}
+}
+
+func exerciseSlaveAssignments(t *testing.T, store *Store) {
+	rec := slaveRecord{Name: "node-one", Created: now()}
+	hash := digest(random(32))
+	w := Workspace{ID: random(12), Org: defaultOrg, Owner: "admin", Name: "slave-box", Slave: rec.Name,
+		Template: Template{Name: "alpine", CPU: 2, Memory: 4096, Region: "auto"}}
+	store.write(func(q query) {
+		q.exec("INSERT INTO slaves(name,token_hash,pending_hash,data) VALUES(?,'',?,?)", rec.Name, hash, encode(rec))
+		q.transition(system(w.Org), &w, "starting", "test")
+	})
+	if allowed, pending := store.slaveAuth(rec.Name, hash); !allowed || !pending {
+		t.Fatal("missing pending credential")
+	}
+	store.exec("UPDATE slaves SET token_hash=?,pending_hash='' WHERE name=?", hash, rec.Name)
+	if allowed, pending := store.slaveAuth(rec.Name, hash); !allowed || pending {
+		t.Fatal("missing current credential")
+	}
+	if a := store.allocations("")[rec.Name]; a != (allocation{Workspaces: 1, CPU: 2, Memory: 4096}) {
+		t.Fatal("incorrect allocation", a)
+	}
+	if _, err := store.Exec("DELETE FROM slaves WHERE name=?", rec.Name); err == nil {
+		t.Fatal("removed a bound slave")
+	}
+	if len(store.allocations(w.ID)) != 0 {
+		t.Fatal("double counting the restarting workspace")
+	}
+	legacy := &App{Store: store}
+	if _, ok := legacy.claim(); ok {
+		t.Fatal("legacy worker claimed a slave job")
+	}
+	master := &App{Store: store, fleet: newFleet()}
+	if job, ok := master.claim(); !ok || job.ID != w.ID {
+		t.Fatal("master failed to claim a slave job")
+	}
+	store.write(func(q query) { q.transition(system(w.Org), &w, "stopped", "test") })
+	if a := store.allocations("")[rec.Name]; a != (allocation{Workspaces: 1}) {
+		t.Fatal("stop did not free reservation", a)
+	}
+	w.Template.CPU = 4
+	store.write(func(q query) { q.transition(system(w.Org), &w, "starting", "update") })
+	if a := store.allocations("")[rec.Name]; a.CPU != 4 {
+		t.Fatal("rebuild quota", a)
+	}
+	store.exec("DELETE FROM workspaces WHERE id=?", w.ID)
+	if len(store.allocations("")) != 0 {
+		t.Fatal("stale foreign key")
+	}
+	store.exec("DELETE FROM slaves WHERE name=?", rec.Name)
 }

@@ -161,11 +161,13 @@ func (a *App) adminRoutes() {
 	a.mutate("PUT", "templates/{name}", func(q query, i Identity, r *http.Request) any {
 		must(i.can(templates))
 		t := read[Template](r)
-		valid(t.Name == r.PathValue("name") && t.valid(i.Org) && a.engines[t.Region] != nil, "请检查模板名称、区域、端口、镜像和资源限制")
 		old := i.Org.Templates[t.Name]
+		// A retired slave may still be referenced by old template versions.
+		disableRetired := a.fleet != nil && t.Disabled && old.Version > 0 && old.Region == t.Region
+		valid(t.Name == r.PathValue("name") && t.valid(i.Org) && (disableRetired || a.validRegion(q, t.Region)), "请检查模板名称、区域、端口、镜像和资源限制")
 		require(t.Version == old.Version, 409, "模板已变更，请刷新后再试")
 		if old.Version != 0 {
-			valid(t.Kind == old.Kind && t.Region == old.Region, "已有模板不能修改类型或区域，请新建模板")
+			valid(t.Kind == old.Kind && t.Region == a.regionName(old.Region), "已有模板不能修改类型或区域，请新建模板")
 		}
 		t.Version++
 		i.Org.Templates[t.Name] = t
@@ -226,9 +228,11 @@ func (a *App) organizationView(i Identity) map[string]any {
 		}
 	}
 	for name, t := range o.Templates {
+		t.Region = a.regionName(t.Region)
+		o.Templates[name] = t
 		if !i.allowed(t) || t.Disabled && !i.can(templates) {
 			delete(o.Templates, name)
 		}
 	}
-	return map[string]any{"org": o, "permissions": caps, "available": permissions, "roles": standard, "admin": i.orgAdmin(), "regions": a.regions(), "git": len(a.git) > 0, "budget": o.budget(i.Name)}
+	return map[string]any{"org": o, "mode": a.cfg.Mode, "permissions": caps, "available": permissions, "roles": standard, "admin": i.orgAdmin(), "regions": a.regions(), "git": len(a.git) > 0, "budget": o.budget(i.Name)}
 }

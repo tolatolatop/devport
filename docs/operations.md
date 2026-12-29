@@ -2,6 +2,8 @@
 
 ## 架构
 
+[master + slave 模式](cluster.md)由一个 master 提供 HTTP、WebSocket、调度和应用代理。每台 slave 主动回连 master，独立管理本机资源与 Docker。下图为默认单机和原有进程拆分模式的直接连接方式。
+
 ```text
 浏览器 / CLI / OpenSSH
     │
@@ -29,11 +31,12 @@ API / Proxy / Worker ── Unix socket 或 mTLS ── Docker Engine
 | `DP_DATA` | `data` | 私有数据目录。请保持目录权限 0700 |
 | `DP_ADMIN_PASSWORD` | 留空自动生成 | 仅在首次初始化空库时使用 |
 | `DP_DATABASE_URL` | 留空使用 SQLite | 选择 SQLite、PostgreSQL 或 MySQL 5.7，详见[数据库配置](#数据库配置) |
-| `DP_MODE` | `all` | 可选 `all`、`api`、`worker`、`proxy` |
+| `DP_MODE` | `standalone` | 也可通过 `-mode` 选择 `master`、`slave`、兼容别名 `all` 或 `api`、`worker`、`proxy` |
+| `DP_SLAVE_CONFIG` | `/opt/devport-slave/config.json` | 仅用于 `devport serve -mode slave`，可用 `-slave-config` 覆盖。独立程序使用 `devport-slave -config` |
 | `DP_NODE` | 角色加随机后缀 | 每个进程唯一的节点标识 |
 | `DP_DOCKER_HOST` | `unix:///var/run/docker.sock` | 本地区域引擎，支持绝对 Unix 套接字路径或 `https://host:2376` |
 | `DP_DOCKER_CERTS` | 无 | 远程 Docker 的 `ca.pem`、`cert.pem`、`key.pem` 所在目录 |
-| `DP_REGIONS` | 无 | JSON 对象，按区域名指定其他 Docker 引擎 |
+| `DP_REGIONS` | 无 | JSON 对象，按区域名指定其他 Docker 引擎。master 和 slave 均不使用这些远程引擎选项 |
 | `DP_TLS_CERT`、`DP_TLS_KEY` | 无 | 同时设置可由 Go 直接终止 TLS |
 | `DP_METRICS_TOKEN` | 无 | 监控专用令牌，至少 32 个字符。站点管理员也可访问 `/metrics` |
 | `DP_SCIM_TOKEN` | 无 | 至少 32 个字符。未设置时不注册 SCIM 路由 |
@@ -69,11 +72,13 @@ MySQL 连接可设置 `timeout`、`readTimeout`、`writeTimeout` 等驱动参数
 
 ## 多实例和构建节点
 
+本节适用于直接连接 Docker 的进程拆分部署。使用 slave 的集群请按[单 master 方案](cluster.md)部署，slave 不连接数据库。
+
 跨主机部署时，让所有副本连接同一个可写的 PostgreSQL 或 MySQL 5.7 数据库，使用一致的 `DP_DATABASE_URL`、`DP_URL`、`DP_APP_HOST`、区域映射及认证配置。每个进程使用不同的 `DP_NODE`。共享会话和构建状态由数据库保存。API 节点应通过密钥管理器挂载相同的 SSH 主机私钥 `DP_DATA/ssh_host_key`，避免 OpenSSH 在切换副本后报告主机密钥变化。
 
 | 模式 | 行为 |
 | --- | --- |
-| `all` | 完整 HTTP 接口、应用代理、任务执行与调度。可部署多个副本 |
+| `standalone` 或 `all` | 完整 HTTP 接口、应用代理、任务执行与调度。可部署多个副本 |
 | `api` | 控制台、API、终端、SSH 和应用路由，不领取构建任务 |
 | `worker` | 只执行构建和调度，无 HTTP 监听 |
 | `proxy` | 只处理应用域名及控制域名上的健康检查，不开放管理接口 |
@@ -102,7 +107,7 @@ export DP_REGIONS='{"east":{"host":"https://docker-east.example.net:2376","cert_
 
 1. 元数据。SQLite 可在本机用 `sqlite3 data/platform.db ".backup '/private/backup/platform.db'"`，提前准备受保护的备份目录。在线运行时避免只复制 SQLite 主文件而漏掉 WAL。PostgreSQL 可使用 `pg_dump`，MySQL 可使用 `mysqldump --single-transaction`，也可使用数据库快照。
 2. Docker 命名卷。暂停应用写入或停止对应工作区，按部署和工作区标签筛选后使用存储系统的卷快照。备份卷内的项目文件和 DSH Home。
-3. SSH 主机私钥、外部 OAuth 数据加密密钥和配置。与数据库备份分开保存并限制权限。
+3. SSH 主机私钥、外部 OAuth 数据加密密钥和配置。master 模式还需要每台 VM 的节点私有配置，数据库只保存凭据摘要。与数据库备份分开保存并限制权限。
 
 恢复时先停止相关控制面和构建进程，恢复相互匹配的数据库、密钥、区域映射、卷名及归属标签，再启动控制面。建议在隔离主机演练。请勿让独立复制的测试数据库连接原 Docker 节点，以免沿用相同部署标识管理原资源。
 

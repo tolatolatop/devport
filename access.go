@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/tolatolatop/devport/internal/engine"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -25,7 +26,7 @@ func (a *App) accessRoutes() {
 	a.get("workspaces/{id}/ssh", a.ssh)
 	a.mux.HandleFunc("POST /api/workspaces/{id}/exec", a.execCommand)
 }
-func (a *App) stream(r *http.Request, i Identity, isSSH bool) (Workspace, context.Context, context.CancelFunc) {
+func (a *App) stream(r *http.Request, i Identity, isSSH bool) (Workspace, engine.Runtime, context.Context, context.CancelFunc) {
 	w := a.authorized(i, r.PathValue("id"))
 	initialPorts := i.Org.Policy.NoPorts
 	allow := func(i Identity, w Workspace) bool {
@@ -36,17 +37,17 @@ func (a *App) stream(r *http.Request, i Identity, isSSH bool) (Workspace, contex
 		return canUse(i, w) && !p.NoShell && (!isSSH || !p.NoSSH && p.NoPorts == initialPorts)
 	}
 	must(allow(i, w))
-	require(a.engines[w.Template.Region] != nil, 503, "未配置相应区域")
+	e := a.requireBackend(w)
 	a.touch(w.ID)
 	ctx, cancel := a.watch(r.Context(), w.ID, func() bool {
 		user, ok := a.session(i.Session, w.Org, i.IP)
 		cur, exists := a.ws(w.ID)
-		return ok && exists && cur.Build == w.Build && allow(user, cur)
+		return ok && exists && cur.Build == w.Build && a.backend(cur) == e && allow(user, cur)
 	}, true)
-	return w, ctx, cancel
+	return w, e, ctx, cancel
 }
 func (a *App) terminal(i Identity, rw http.ResponseWriter, r *http.Request) any {
-	w, ctx, cancel := a.stream(r, i, false)
+	w, e, ctx, cancel := a.stream(r, i, false)
 	defer cancel()
 	socket, err := websocket.Accept(rw, r, nil)
 	if err != nil {
@@ -56,7 +57,7 @@ func (a *App) terminal(i Identity, rw http.ResponseWriter, r *http.Request) any 
 	socket.SetReadLimit(256 << 10)
 	a.event(i, "terminal.open", w.ID, "")
 	defer a.event(i, "terminal.close", w.ID, "")
-	p, err := a.engines[w.Template.Region].Exec(ctx, w.ID, []string{"/bin/sh", "-c", "if command -v bash >/dev/null; then exec bash -i; else exec sh -i; fi"}, true)
+	p, err := e.Exec(ctx, w.ID, []string{"/bin/sh", "-c", "if command -v bash >/dev/null; then exec bash -i; else exec sh -i; fi"}, true)
 	if err != nil {
 		socket.Close(websocket.StatusInternalError, "terminal unavailable")
 		return nil
@@ -120,12 +121,12 @@ func (a *App) execCommand(rw http.ResponseWriter, r *http.Request) {
 	i := a.identity(a.query, r)
 	in := read[struct{ Command string }](r)
 	valid(len(in.Command) > 0 && len(in.Command) <= 8192, "命令长度需在 1–8192 字节内")
-	w, ctx, cancel := a.stream(r, i, false)
+	w, e, ctx, cancel := a.stream(r, i, false)
 	defer cancel()
 	ctx, end := context.WithTimeout(ctx, 120*time.Second)
 	defer end()
 	a.commandEvent(i, w, in.Command)
-	p, err := a.engines[w.Template.Region].Exec(ctx, w.ID, []string{"/bin/sh", "-c", in.Command}, false)
+	p, err := e.Exec(ctx, w.ID, []string{"/bin/sh", "-c", in.Command}, false)
 	require(err == nil, 502, "无法创建容器进程")
 	defer p.Close()
 	stop := context.AfterFunc(ctx, func() { p.Close() })
@@ -165,7 +166,7 @@ func hostKey(dir string) ssh.Signer {
 // public SSH listener. NoClientAuth means that the outer authenticated transport
 // has already bound the user and the authorized workspace.
 func (a *App) ssh(i Identity, rw http.ResponseWriter, r *http.Request) any {
-	w, ctx, cancel := a.stream(r, i, true)
+	w, e, ctx, cancel := a.stream(r, i, true)
 	defer cancel()
 	ws, err := websocket.Accept(rw, r, nil)
 	if err != nil {
@@ -199,9 +200,9 @@ func (a *App) ssh(i Identity, rw http.ResponseWriter, r *http.Request) any {
 			background("ssh channel", func() {
 				switch ch.ChannelType() {
 				case "session":
-					a.sessionChannel(ctx, ch, i, w)
+					a.sessionChannel(ctx, ch, i, w, e)
 				case "direct-tcpip":
-					a.forward(ctx, ch, i, w)
+					a.forward(ctx, ch, i, w, e)
 				default:
 					ch.Reject(ssh.UnknownChannelType, "unsupported channel")
 				}
@@ -210,7 +211,7 @@ func (a *App) ssh(i Identity, rw http.ResponseWriter, r *http.Request) any {
 	}
 	return nil
 }
-func (a *App) forward(ctx context.Context, ch ssh.NewChannel, i Identity, w Workspace) {
+func (a *App) forward(ctx context.Context, ch ssh.NewChannel, i Identity, w Workspace, e engine.Runtime) {
 	if i.Org.Policy.NoPorts {
 		ch.Reject(ssh.Prohibited, "port forwarding disabled")
 		return
@@ -225,7 +226,11 @@ func (a *App) forward(ctx context.Context, ch ssh.NewChannel, i Identity, w Work
 		ch.Reject(ssh.Prohibited, "only workspace loopback is available")
 		return
 	}
-	c, err := a.gateway(w).tunnel.Dial(ctx, int(req.Port))
+	if a.backend(w) != e {
+		ch.Reject(ssh.ConnectionFailed, "workspace disconnected")
+		return
+	}
+	c, err := a.gatewayFor(w, e).tunnel.Dial(ctx, int(req.Port))
 	if err != nil {
 		ch.Reject(ssh.ConnectionFailed, "unavailable")
 		return
@@ -241,7 +246,7 @@ func (a *App) forward(ctx context.Context, ch ssh.NewChannel, i Identity, w Work
 	go func() { io.Copy(c, client); c.Close() }()
 	io.Copy(client, c)
 }
-func (a *App) sessionChannel(ctx context.Context, ch ssh.NewChannel, i Identity, w Workspace) {
+func (a *App) sessionChannel(ctx context.Context, ch ssh.NewChannel, i Identity, w Workspace, e engine.Runtime) {
 	client, reqs, err := ch.Accept()
 	if err != nil {
 		return
@@ -288,7 +293,7 @@ func (a *App) sessionChannel(ctx context.Context, ch ssh.NewChannel, i Identity,
 			req.Reply(false, nil)
 			continue
 		}
-		p, err := a.engines[w.Template.Region].Exec(ctx, w.ID, cmd, tty)
+		p, err := e.Exec(ctx, w.ID, cmd, tty)
 		if err != nil {
 			req.Reply(false, nil)
 			return

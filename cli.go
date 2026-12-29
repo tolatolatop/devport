@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -22,16 +23,17 @@ import (
 )
 
 const help = `DevPort · 工作区控制台
-  devport serve [-listen 127.0.0.1:3170] [-data data]
+  devport serve [-mode standalone|master] [-listen 127.0.0.1:3170] [-data data]
+  devport serve -mode slave -slave-config /opt/devport-slave/config.json
   devport login [用户名或邮箱]        从终端或标准输入读取密码
   devport list | logout
-  devport create <名称> [模板]        默认 dsh-test
+  devport create <名称> [模板] [--slave 节点名]   默认 dsh-test
   devport show|start|stop|update <名称或 ID>
   devport delete <名称或 ID> --confirm <名称>
   devport exec <名称或 ID> '<命令>'
   devport shell <名称或 ID>
   devport ssh-stdio <名称或 ID>       用于 OpenSSH ProxyCommand
-  devport api <方法> <路径> [JSON]    路径从 /api/ 开始
+  devport api <方法> <路径> [JSON]    路径从 /api/ 开始，JSON 用 - 从标准输入读取
   可设置 DP_URL、DP_ORG、DP_TOKEN、DP_CLI_CONFIG`
 
 type client struct{ URL, Token, Org string }
@@ -287,9 +289,18 @@ func cli(args []string) error {
 			return err
 		}
 		out := tabwriter.NewWriter(os.Stdout, 0, 4, 3, ' ', 0)
-		fmt.Fprintln(out, "WORKSPACE\tTEMPLATE\tSTATUS\tID")
+		cluster := slices.ContainsFunc(list, func(w Workspace) bool { return w.Slave != "" })
+		header := "WORKSPACE\tTEMPLATE\tSTATUS\tID"
+		if cluster {
+			header += "\tSLAVE"
+		}
+		fmt.Fprintln(out, header)
 		for _, w := range list {
-			fmt.Fprintf(out, "%s/%s\t%s:v%d\t%s\t%s\n", w.Owner, w.Name, w.Template.Name, w.Template.Version, w.Status, w.ID)
+			fmt.Fprintf(out, "%s/%s\t%s:v%d\t%s\t%s", w.Owner, w.Name, w.Template.Name, w.Template.Version, w.Status, w.ID)
+			if cluster {
+				fmt.Fprint(out, "\t"+w.Slave)
+			}
+			fmt.Fprintln(out)
 		}
 		return out.Flush()
 	case "api":
@@ -298,7 +309,15 @@ func cli(args []string) error {
 		}
 		var body, out any
 		if len(args) > 2 {
-			body = json.RawMessage(args[2])
+			raw := []byte(args[2])
+			if args[2] == "-" {
+				var err error
+				raw, err = io.ReadAll(io.LimitReader(os.Stdin, (256<<10)+1))
+				if err != nil || len(raw) > 256<<10 || !json.Valid(raw) {
+					return errors.New("请通过标准输入提供有效 JSON，最多 256 KiB")
+				}
+			}
+			body = json.RawMessage(raw)
 		}
 		if err := c.request(strings.ToUpper(args[0]), args[1], body, &out); err != nil {
 			return err
@@ -310,12 +329,19 @@ func cli(args []string) error {
 		return errors.New(help)
 	}
 	if op == "create" {
-		template := "dsh-test"
-		if len(args) > 1 {
-			template = args[1]
+		body := map[string]string{"name": args[0], "template": "dsh-test"}
+		args = args[1:]
+		if len(args) > 0 && args[0] != "--slave" {
+			body["template"] = args[0]
+			args = args[1:]
+		}
+		if len(args) == 2 && args[0] == "--slave" && args[1] != "" {
+			body["slave"] = args[1]
+		} else if len(args) != 0 {
+			return errors.New(help)
 		}
 		var w Workspace
-		if err := c.request("POST", "/api/workspaces", map[string]string{"name": args[0], "template": template}, &w); err != nil {
+		if err := c.request("POST", "/api/workspaces", body, &w); err != nil {
 			return err
 		}
 		return c.wait(w)

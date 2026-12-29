@@ -41,6 +41,7 @@ type App struct {
 	*Store
 	cfg            config
 	engines        map[string]*engine.Engine
+	fleet          *fleet
 	mux            *http.ServeMux
 	oidc           *SSO
 	sshKey         ssh.Signer
@@ -138,6 +139,13 @@ func (a *App) identity(q query, r *http.Request) Identity {
 	return i
 }
 func (a *App) regions() []string {
+	if a.fleet != nil {
+		out := []string{"auto"}
+		for _, rec := range a.slaveRecords() {
+			out = append(out, rec.Name)
+		}
+		return out
+	}
 	out := []string{}
 	for k := range a.engines {
 		out = append(out, k)
@@ -226,6 +234,9 @@ func (a *App) routes() {
 	a.mux.HandleFunc("GET /api/public", func(w http.ResponseWriter, r *http.Request) {
 		respond(w, 200, map[string]any{"session": cookieValue(r, sessionName) != "", "brand": a.setting("brand", "DevPort"), "banner": a.setting("banner", ""), "oidc": a.oidc != nil})
 	})
+	if a.fleet != nil {
+		a.slaveRoutes()
+	}
 	a.authRoutes()
 	a.registrationRoutes()
 	a.modelRoutes()

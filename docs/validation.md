@@ -31,6 +31,22 @@ DP_TEST_SPLIT=1 make browser-test
 
 外部数据库测试需 `openssl` 和相应的本地 Docker 镜像 `postgres:17-alpine` 或 `mysql:5.7`。脚本生成随机密码，使用随机回环端口，退出时停止并删除临时容器。直接运行 `go test` 时请将 `DP_TEST_DATABASE_URL` 留空，除非已为测试单独准备可丢弃的空库。
 
+## 计算节点验收
+
+| 入口 | 验证范围 |
+| --- | --- |
+| `make check` | 32 条实际 WebSocket 连接、256 次并发复用请求、32 个并发工作区预留、断线重连、调度与暂停分配、认证隔离、凭据轮换、受限操作、流中断与退出码。SSH 测试使用进程内 SSH 服务核对密码、加密私钥、指纹验证顺序、部署包和失败恢复 |
+| `make cluster-test` | 需要 Python 3 和可访问的本机 Docker。启动一个独立 master 和 32 个独立 slave 进程，等待全部连接、Docker 正常、每台心跳更新，再重启 master 并检查所有节点重连，最后撤销全部登记 |
+| `DP_TEST_WORKSPACES=1 make cluster-test` | 启动 32 个真实 Alpine 工作区，确认分配到 32 个不同的 slave 进程。在 master 重启前后分别对每个工作区执行命令，核对容器主机名与命名卷文件，再回收测试资源 |
+| `make integration` | 真实 Docker 上的远端 Alpine 工作区、构建重试、标准流、半关闭、退出码、断线重连、停止、再启动、卷持久化与删除 |
+| `DP_TEST_MASTER=1 make api-test` | 使用 WebSocket slave 完成七步 DSH API 流程，模型服务使用测试替身 |
+| `make master-browser-test` | 在 SQLite 上完成节点管理与工作区浏览器流程，包括实时状态、凭据重置、指定节点、应用 WebSocket、终端、SSH 和移动布局 |
+| `DP_TEST_MASTER=1 make postgres-browser-test mysql-browser-test` | 分别在 PostgreSQL 17 和 MySQL 5.7 上运行相同的 master 浏览器流程 |
+
+进程并发测试中的 32 个 slave 共用一台主机和同一个 Docker 守护进程。默认验证连接、心跳和恢复。带 `DP_TEST_WORKSPACES=1` 的扩展验收共完成 64 次远程命令和数据检查，要求本地已有 `alpine:latest` 及足够资源。该测试未覆盖 32 台独立虚拟机之间的网络差异。
+
+另在一台临时 Ubuntu 24.04 LTS x86-64 虚拟机（systemd 255、Docker 29.2.1）上，以非 root 账号和 `sudo -n` 验证 SSH 安装。通过 SSH 反向端口转发访问启用 TLS 的测试 master，验证证书不受信任时拒绝安装、密码部署、私钥升级、服务被杀后自启、注入启动失败后回滚、节点离线时排队停止、恢复后读取原卷、阻止卸载有绑定的节点、远程及本地卸载和重复清理。另一个独立容器及其数据卷全程保留。此项为独立验收，常规测试不会自动连接外部虚拟机。
+
 ## 控制面基准
 
 三轮各自使用新目录和空数据库，每种配置有 1 个本地账号、0 个工作区。每轮先建立登录会话，复用一个 HTTP/1.1 连接预热 12 次，随后顺序请求工作区列表 120 次。每轮分别计算中位数和第 95 百分位，下表再取三轮指标的中位数。内存是进程 `VmRSS`，不包含 PostgreSQL、Docker、浏览器及工作区。空闲值在预热后约一秒采样。启动耗时从创建进程计到首次 `/healthz` 成功，包含新库初始化，不含拉取镜像、创建数据库容器、首次登录和构建工作区。

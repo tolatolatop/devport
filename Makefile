@@ -1,6 +1,8 @@
 GO ?= $(shell command -v go 2>/dev/null || echo $(HOME)/go-sdk/go/bin/go)
 ARCH := $(shell $(GO) env GOARCH)
 RELAY := internal/engine/assets/relay.gz
+SLAVE := internal/deploy/assets/slave.gz
+SLAVE_SRC := $(wildcard cmd/slave/*.go internal/slave/*.go internal/engine/*.go internal/engine/assets/*.yml)
 .PHONY: all build test check run integration clean
 all: build
 
@@ -11,30 +13,42 @@ $(RELAY): $(wildcard cmd/relay/*.go) go.mod go.sum Makefile
 	gzip -cn9 $@.bin >$@.tmp && mv $@.tmp $@
 	rm -f $@.bin
 
-build: $(RELAY)
+bin/devport-slave: $(RELAY) $(SLAVE_SRC) go.mod go.sum Makefile
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO) build -buildvcs=false -trimpath -ldflags="-s -w" -o $@ ./cmd/slave
+
+$(SLAVE): bin/devport-slave
+	gzip -cn9 $< >$@.tmp && mv $@.tmp $@
+
+build: $(SLAVE)
 	$(GO) build -trimpath -ldflags="-s -w" -o bin/devport .
 
 run: build
 	./bin/devport serve
 
-test: $(RELAY)
+test: $(SLAVE)
 	$(GO) test ./...
 
-check: $(RELAY)
+check: $(SLAVE)
 	$(GO) vet ./...
 	$(GO) test -race ./...
 
-integration: $(RELAY)
+integration: $(SLAVE)
 	DP_TEST_DOCKER=1 $(GO) test -v -count=1 -run Docker ./...
 
 clean:
-	rm -f bin/devport bin/api-flow.test $(RELAY)
+	rm -f bin/devport bin/devport-slave bin/api-flow.test $(RELAY) $(SLAVE)
 
 .PHONY: postgres-test mysql-test
-postgres-test mysql-test: $(RELAY)
+postgres-test mysql-test: $(SLAVE)
 	GO=$(GO) ./scripts/test-database.sh $(@:-test=)
 
-.PHONY: browser-test postgres-browser-test mysql-browser-test
+.PHONY: cluster-test master-browser-test browser-test postgres-browser-test mysql-browser-test
+cluster-test: build
+	python3 scripts/cluster-test.py
+
+master-browser-test: build
+	DP_TEST_MASTER=1 node scripts/browser-test.cjs
+
 browser-test: build
 	node scripts/browser-test.cjs
 
@@ -47,7 +61,7 @@ benchmark: build
 	python3 scripts/benchmark.py
 
 .PHONY: api-test api-live
-api-test: $(RELAY)
+api-test: $(SLAVE)
 	DP_TEST_API=offline $(GO) test -v -count=1 -run '^TestAPIFlow$$' -timeout 6m .
 
 api-live: build

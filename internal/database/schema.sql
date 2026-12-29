@@ -145,3 +145,18 @@ CREATE TABLE IF NOT EXISTS oidc_states (
     expires BIGINT NOT NULL,
     data TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS slaves (
+    name TEXT PRIMARY KEY,
+    token_hash TEXT NOT NULL,
+    pending_hash TEXT NOT NULL,
+    data TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS slave_assignments (
+    workspace TEXT PRIMARY KEY REFERENCES workspaces(id) ON DELETE CASCADE,
+    slave_name TEXT NOT NULL REFERENCES slaves(name),
+    cpu INTEGER NOT NULL,
+    memory_mb INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS assignments_slave ON slave_assignments(slave_name);

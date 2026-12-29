@@ -215,7 +215,11 @@ func startFlow(t *testing.T, mode, password, key, question, expected string) *fl
 		t.Setenv("DP_OIDC_ISSUER", "")
 		t.Setenv("DP_GIT_PROVIDERS_FILE", "")
 		ctx, cancel := context.WithCancel(context.Background())
-		a := newApp(ctx, config{URL: parseURL(f.url), Listen: addr, Dir: dir, Node: "flow", SessionHours: 1, Workers: 2}, "", map[string]region{"local": {Host: "unix:///var/run/docker.sock"}})
+		cfg := config{URL: parseURL(f.url), Listen: addr, Dir: dir, Node: "flow", SessionHours: 1, Workers: 2}
+		if os.Getenv("DP_TEST_MASTER") == "1" {
+			cfg.Mode = "master"
+		}
+		a := newApp(ctx, cfg, "", map[string]region{"local": {Host: "unix:///var/run/docker.sock"}})
 		var count atomic.Int32
 		a.modelTransport = modelRoundTrip(func(r *http.Request) (*http.Response, error) {
 			var call struct {

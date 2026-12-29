@@ -1,10 +1,10 @@
 # DevPort
 
-用一个 Go 程序管理 Docker 开发工作区。开发者通过中文控制台、CLI 或 REST API 创建环境，进入浏览器终端、SSH 或 DeepSeek Harness。团队管理员可以设置组织、角色、配额、调度和审计。
+DevPort 支持单机运行和一个 master 管理多台虚拟机上的 slave。开发者通过中文控制台、CLI 或 REST API 创建环境，进入浏览器终端、SSH 或 DeepSeek Harness。团队管理员可以设置组织、角色、配额、调度和审计。
 
 ![DevPort 中文工作区控制台](docs/images/workspaces.png)
 
-DevPort 是参考 Coder 工作区使用方式独立编写的项目。它直接调用 Docker Engine API，默认使用 SQLite，内嵌前端和容器转发程序。本项目与 Coder 官方无关，使用自己的 API、模板、数据库和访问协议。功能覆盖和差异见 [企业功能说明](docs/enterprise.md)。
+DevPort 是参考 Coder 工作区使用方式独立编写的项目。默认使用 SQLite，内嵌前端、容器转发程序和供 SSH 下发的 Linux slave。本项目与 Coder 官方无关，使用自己的 API、模板、数据库和访问协议。功能覆盖和差异见 [企业功能说明](docs/enterprise.md)。
 
 ## 在本机运行
 
@@ -22,7 +22,7 @@ make build
 3. 登录后在「个人设置」更改密码，妥善保管或清理初始密码文件。新建工作区时选择本机已有镜像的模板。
 4. 点击「终端」进入容器。使用 DSH 模板时点击「打开应用」，平台在服务端完成 DSH 原生登录，浏览器地址不包含 DSH 启动令牌。
 
-**请用 `make build` 编译。** 构建过程先生成静态 Linux 转发程序，再将其压缩并嵌入主程序。直接从干净源码执行 `go build .` 会缺少该资源。
+**请用 `make build` 编译。** 构建会生成 `bin/devport` 和 `bin/devport-slave`。直接从干净源码执行 `go build .` 会缺少转发程序和 SSH 部署资源。
 
 | 内置模板 | 本地镜像 | 默认资源 | 持久化 |
 | --- | --- | --- | --- |
@@ -32,6 +32,19 @@ make build
 平台不会自动拉取镜像。可先用 `docker image inspect alpine:latest` 确认，或用 `docker load -i image.tar` 从离线包导入。可联网的机器也可以手动运行 `docker pull alpine:latest`。镜像由各自发布方提供。生产模板建议锁定镜像摘要。
 
 默认网络为 `none`，容器内的服务通过 Docker exec 通道访问。需要让容器直接访问外部模型、代码仓库或包源时，请先确认网络策略，再在模板里显式开启桥接网络并升级工作区。
+
+## 选择部署模式
+
+默认 `standalone` 在一台主机上管理工作区，兼容 `-mode all`。需要多台 VM 时，在独立的数据目录启动 master。以下命令适用于已配置 HTTPS 和 WebSocket 反向代理的入口。
+
+```sh
+DP_URL=https://dev.example.com DP_APP_HOST=apps.example.net \
+  ./bin/devport serve -mode master -data ./master-data
+```
+
+站点管理员进入「计算节点 → SSH 部署」，填写 VM 地址、主机指纹和密码或私钥。master 提供 HTTP 与 WebSocket 服务，无需访问 Docker 套接字。每台 slave 主动回连，只管理本机资源和 Docker。创建工作区时可自动选择节点，或用 `devport create demo alpine --slave east-vm` 指定已登记的节点。
+
+已用 32 个独立 slave 进程和同一 Docker 守护进程验证了 32 个工作区同时运行与 master 重启恢复。SSH 安装要求目标 VM 具备同架构 Linux、systemd、Docker、root 或免密 sudo。支持界面卸载和虚拟机本地卸载。参见[部署、重连与卸载指南](docs/cluster.md)和[验收范围](docs/validation.md#计算节点验收)。
 
 ## 选择数据库
 
@@ -80,7 +93,7 @@ ssh -o 'ProxyCommand=devport ssh-stdio %h' sandbox
 - 个人和小团队可在一台 Docker 主机上离线使用 SQLite 版本。
 - 团队可以使用 PostgreSQL 或 MySQL 5.7，分开部署 API、构建进程与应用代理，使用 OIDC、SCIM 用户与组同步、服务账号、多组织角色、组权限、审计和资源配额。
 - 模板支持命令行、DSH、自定义 Web 服务、版本发布、预构建和强制更新。浏览器应用按工作区和端口分配独立域名。
-- 运行控制面需要访问 Docker 守护进程。请只在可信管理主机运行，为不互信的租户安排独立 Docker 节点和隔离边界。请勿直接暴露默认 HTTP 配置。
+- 直接操作 Docker 的单机进程或 slave 需要 Docker 管理权限。请只在可信管理主机运行，为不互信的租户安排独立 Docker 节点和隔离边界。请勿直接暴露默认 HTTP 配置。
 
 ## 测试与性能
 
@@ -89,6 +102,7 @@ make test
 make check
 make api-test
 make integration
+make cluster-test
 make postgres-test
 make mysql-test
 make benchmark
@@ -98,6 +112,7 @@ make benchmark
 
 ## 文档
 
+- [单机与 master + slave 模式](docs/cluster.md)
 - [部署、配置和备份](docs/operations.md)
 - [企业功能、角色与边界](docs/enterprise.md)
 - [REST API 与示例](docs/api.md)

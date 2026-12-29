@@ -57,6 +57,9 @@ func (q query) transition(i Identity, w *Workspace, status, reason string) {
 		q.exec("DELETE FROM grants WHERE workspace=?", w.ID)
 	}
 	q.save(*w)
+	if status == "starting" && w.Slave != "" {
+		q.bindSlave(*w)
+	}
 	q.exec("UPDATE workspaces SET lease=0 WHERE id=?", w.ID)
 	q.event(i, "workspace."+status, w.ID, fmt.Sprintf("%s/%s · #%d · %s", w.Owner, w.Name, w.Build, reason))
 }
@@ -114,11 +117,17 @@ func (a *App) workspaceRoutes() {
 	a.mutate("POST", "workspaces", func(q query, i Identity, r *http.Request) any {
 		must(i.can(create))
 		in := read[struct {
-			Name, Template, Schedule string
-			TTL                      int `json:"ttl_minutes"`
+			Name, Template, Schedule, Slave string
+			TTL                             int `json:"ttl_minutes"`
 		}](r)
 		t, ok := i.Org.Templates[in.Template]
 		found(ok && !t.Disabled && i.allowed(t))
+		if in.Slave != "" {
+			valid(a.fleet != nil && a.regionName(t.Region) == "auto" && a.validRegion(q, in.Slave), "该模板不支持指定此节点")
+			if in.Slave == "auto" {
+				in.Slave = ""
+			}
+		}
 		valid(slug.MatchString(in.Name), "名称需以小写字母开头，最多 40 个字符，可用数字和连字符")
 		valid(in.TTL >= 0 && in.TTL <= 525600, "停止时间无效")
 		valid(in.Schedule == "" || !t.NoAutostart, "此模板已禁用自动启动")
@@ -126,20 +135,32 @@ func (a *App) workspaceRoutes() {
 		if err != nil {
 			fail(400, err.Error())
 		}
-		w := Workspace{ID: random(12), Org: i.Org.Name, Name: in.Name, Owner: i.Name, Template: t, Created: now(), Active: now(), TTL: in.TTL, Schedule: in.Schedule, NextStart: next, Shares: map[string]string{}}
+		w := Workspace{ID: random(12), Org: i.Org.Name, Name: in.Name, Owner: i.Name, Template: t, Slave: in.Slave, Created: now(), Active: now(), TTL: in.TTL, Schedule: in.Schedule, NextStart: next, Shares: map[string]string{}}
 		all := q.inOrg(w.Org)
 		var warm Workspace
 		for _, v := range all {
 			require(v.Owner != w.Owner || v.Name != w.Name, 409, "已有同名工作区")
-			if v.Owner == "" && v.Template.Name == t.Name && v.Template.Version == t.Version && v.Status == "running" {
+			if v.Owner == "" && v.Template.Name == t.Name && v.Template.Version == t.Version && v.Status == "running" && (in.Slave == "" || in.Slave == v.Slave) {
+				if a.fleet != nil {
+					n, busy := a.fleet.get(v.Slave)
+					rec, ok := q.slaveRecord(v.Slave)
+					if busy || !ok || rec.Draining || !n.online() || !n.resources.Docker {
+						continue
+					}
+				} else if v.Slave != "" {
+					continue
+				}
 				warm = v
 			}
 		}
 		if warm.ID != "" {
-			w.ID = warm.ID
+			w.ID, w.Slave = warm.ID, warm.Slave
 		}
 		if msg := quota(i.Org, all, w, true); msg != "" {
 			fail(409, msg)
+		}
+		if msg := a.place(q, &w, true); msg != "" {
+			fail(503, msg)
 		}
 		if warm.ID != "" {
 			w.Build = warm.Build
@@ -168,7 +189,7 @@ func (a *App) workspaceRoutes() {
 		if verb == "delete" {
 			confirm = read[struct{ Confirm string }](r).Confirm
 		}
-		w = q.change(i, w, verb, confirm, nil)
+		w = a.change(q, i, w, verb, confirm, nil)
 		a.signal()
 		return w
 	})
@@ -213,9 +234,10 @@ func (a *App) workspaceRoutes() {
 	})
 }
 
-func (q query) change(i Identity, w Workspace, verb, confirmation string, all []Workspace) Workspace {
+func (a *App) change(q query, i Identity, w Workspace, verb, confirmation string, all []Workspace) Workspace {
 	must(w.Access == "owner" || w.Access == "manage")
 	require(!w.busy(), 409, "工作区正忙，请稍候")
+	require((w.Slave != "") == (a.fleet != nil), 409, "请使用创建该工作区的部署模式管理它")
 	switch verb {
 	case "start", "update":
 		require(w.Status == "stopped" || w.Status == "dormant" || w.Status == "error", 409, "请先停止工作区")
@@ -232,6 +254,9 @@ func (q query) change(i Identity, w Workspace, verb, confirmation string, all []
 		}
 		if msg := quota(i.Org, all, w, false); msg != "" {
 			fail(409, msg)
+		}
+		if msg := a.place(q, &w, false); msg != "" {
+			fail(503, msg)
 		}
 		q.transition(i, &w, "starting", verb)
 	case "stop":

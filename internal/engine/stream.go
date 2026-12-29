@@ -23,6 +23,7 @@ type Process struct {
 	net.Conn
 	id        string
 	engine    *Engine
+	exit      *int
 	reader    *bufio.Reader
 	tty       bool
 	input     sync.Mutex
@@ -32,11 +33,21 @@ type Process struct {
 }
 
 func (p *Process) Read(b []byte) (int, error) {
-
+	if p.exit != nil {
+		return 0, io.EOF
+	}
 	for p.remaining == 0 {
 		var header [8]byte
 		if _, err := io.ReadFull(p.reader, header[:]); err != nil {
+			if p.engine == nil && errors.Is(err, io.EOF) {
+				return 0, errMissingExit
+			}
 			return 0, err
+		}
+		if p.engine == nil && header[0] == exitFrame {
+			code := int(binary.BigEndian.Uint32(header[4:]))
+			p.exit = &code
+			return 0, io.EOF
 		}
 		if header[0] != 1 && header[0] != 2 {
 			return 0, errors.New("unexpected Docker stream")
@@ -52,6 +63,9 @@ func (p *Process) Read(b []byte) (int, error) {
 	}
 	n, err := p.reader.Read(b[:min(int64(len(b)), p.remaining)])
 	p.remaining -= int64(n)
+	if errors.Is(err, io.EOF) && p.remaining > 0 {
+		return n, io.ErrUnexpectedEOF
+	}
 	return n, err
 }
 func (p *Process) Write(b []byte) (int, error) {
@@ -74,6 +88,12 @@ func (p *Process) Resize(ctx context.Context, cols, rows int) error {
 	return json.NewEncoder(p.Conn).Encode(struct{ Cols, Rows int }{cols, rows})
 }
 func (p *Process) ExitCode(ctx context.Context) (int, error) {
+	if p.engine == nil {
+		if p.exit == nil {
+			return 1, errMissingExit
+		}
+		return *p.exit, nil
+	}
 	var r struct {
 		Running  bool
 		ExitCode int
@@ -151,14 +171,15 @@ func (e *Engine) Exec(ctx context.Context, id string, cmd []string, tty bool) (*
 }
 
 type Tunnel struct {
-	engine *Engine
+	engine Runtime
 	id     string
 	mu     sync.Mutex
 	mux    *yamux.Session
 	closed bool
 }
 
-func (e *Engine) Tunnel(id string) *Tunnel { return &Tunnel{engine: e, id: id} }
+func (e *Engine) Tunnel(id string) *Tunnel   { return NewTunnel(e, id) }
+func NewTunnel(e Runtime, id string) *Tunnel { return &Tunnel{engine: e, id: id} }
 func (t *Tunnel) Close() {
 	t.mu.Lock()
 	defer t.mu.Unlock()

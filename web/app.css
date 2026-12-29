@@ -1674,3 +1674,160 @@ details .check {
   color: var(--muted);
   text-align: center;
 }
+
+/* Master inventory. Pair CPU and memory reservations for each VM. */
+.node-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--sub);
+  margin-bottom: 19px;
+  font-size: 13px;
+}
+.node-summary .ico {
+  color: var(--blue);
+}
+#slave-sync {
+  color: var(--muted);
+  border-left: 1px solid var(--line);
+  margin-left: 6px;
+  padding-left: 14px;
+}
+.node-empty {
+  padding: 58px 24px;
+  text-align: center;
+}
+.node-empty > .ico {
+  color: var(--blue);
+  margin-bottom: 15px;
+}
+.node-empty p {
+  max-width: 410px;
+  margin: 10px auto 22px;
+}
+.node-row {
+  display: grid;
+  grid-template-columns: minmax(150px, 1.2fr) 105px 70px minmax(200px, 1.3fr) 96px 60px;
+  align-items: center;
+  gap: 18px;
+  padding: 19px 22px;
+  font-size: 13px;
+}
+.node-row.labels {
+  background: #fbfcfe;
+  color: var(--sub);
+  font-size: 12.5px;
+  padding-block: 13px;
+}
+.node-row:not(.labels) {
+  border-top: 1px solid var(--line);
+}
+.node-row > .btn {
+  min-height: 32px;
+  justify-self: end;
+}
+.node-name > div {
+  min-width: 0;
+}
+.node-name b,
+.node-name small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.node-name b {
+  font-size: 14px;
+}
+.node-name small {
+  margin-top: 2px;
+}
+.node-count, .node-meter {
+  font: 500 12px/1.6 var(--mono);
+}
+.node-count span {
+  display: none;
+}
+.node-meter {
+  display: grid;
+  grid-template-columns: 32px 1fr;
+  align-items: center;
+  gap: 2px 6px;
+}
+.node-meter + .node-meter {
+  margin-top: 6px;
+}
+.node-meter span:first-child {
+  grid-row: span 2;
+  color: var(--muted);
+  font: 500 12px var(--ui);
+}
+.node-meter progress {
+  margin: 0;
+  height: 5px;
+}
+.node-seen {
+  color: var(--muted);
+}
+.node-info {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.node-info small {
+  margin-bottom: 4px;
+}
+.node-command {
+  color: var(--sub);
+  margin-top: -10px;
+  overflow-wrap: anywhere;
+}
+#node-auth,
+#tpl-summary {
+  display: grid;
+  gap: 15px;
+  grid-template-columns: minmax(0, 1fr);
+}
+@media (max-width: 1120px) {
+  .node-row {
+    grid-template-columns: minmax(130px, 1fr) 94px 50px minmax(160px, 1fr) 76px 54px;
+    gap: 12px;
+    padding-inline: 16px;
+  }
+}
+@media (max-width: 764px) {
+  .node-row.labels {
+    display: none;
+  }
+  .node-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px;
+    padding: 16px;
+  }
+  .node-row:nth-child(2) {
+    border-top: 0;
+  }
+  .node-row > div:nth-child(2) {
+    justify-self: end;
+  }
+  .node-meters {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+  .node-count, .node-seen {
+    grid-column: 1;
+    font: 400 12px var(--ui);
+  }
+  .node-count span {
+    display: inline;
+  }
+  .node-seen {
+    margin-top: -10px;
+  }
+  .node-seen::before {
+    content: '最近心跳  ';
+  }
+  .node-row > .btn {
+    grid-column: 2;
+    grid-row: 3 / 5;
+  }
+}

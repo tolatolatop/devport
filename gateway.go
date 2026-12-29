@@ -25,6 +25,7 @@ const grantCookie = "dp_app"
 var appPrefix = regexp.MustCompile(`^w([a-f0-9]{24})-([1-9][0-9]{0,4})$`)
 
 type gateway struct {
+	backend   engine.Runtime
 	tunnel    *engine.Tunnel
 	transport *http.Transport
 	mu        sync.Mutex
@@ -36,19 +37,18 @@ type gateway struct {
 }
 
 func (a *App) gateway(w Workspace) *gateway {
+	return a.gatewayFor(w, a.requireBackend(w))
+}
+func (a *App) gatewayFor(w Workspace, e engine.Runtime) *gateway {
 	if v, ok := a.gateways.Load(w.ID); ok {
 		g := v.(*gateway)
-		if g.build == w.Build {
+		if g.build == w.Build && g.backend == e {
 			g.touched.Store(now())
 			return g
 		}
 		a.drop(w.ID)
 	}
-	e := a.engines[w.Template.Region]
-	if e == nil {
-		fail(503, "未配置工作区区域")
-	}
-	g := &gateway{tunnel: e.Tunnel(w.ID), build: w.Build}
+	g := &gateway{backend: e, tunnel: engine.NewTunnel(e, w.ID), build: w.Build}
 	g.touched.Store(now())
 	g.transport = &http.Transport{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
 		_, port, _ := net.SplitHostPort(address)
@@ -66,7 +66,7 @@ func (a *App) drop(id string) {
 		g.tunnel.Close()
 	}
 }
-func (g *gateway) cookie(ctx context.Context, e *engine.Engine, id string) (string, error) {
+func (g *gateway) cookie(ctx context.Context, e engine.Runtime, id string) (string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if g.dsh != "" {
@@ -214,7 +214,7 @@ func (a *App) serveApp(rw http.ResponseWriter, r *http.Request) {
 	var session string
 	if dsh {
 		var err error
-		session, err = g.cookie(r.Context(), a.engines[w.Template.Region], id)
+		session, err = g.cookie(r.Context(), g.backend, id)
 		require(err == nil, 503, "DSH 登录尚未就绪，请稍后重试")
 	}
 	if upgrade {

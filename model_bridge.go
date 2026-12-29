@@ -97,7 +97,7 @@ func deliverText(p io.Writer, model, id, text string) error {
 	return err
 }
 
-func (a *App) modelTurn(ctx context.Context, e *engine.Engine, id string, c dshClient, s *modelSession, requestID, text string, allowed func() bool) string {
+func (a *App) modelTurn(ctx context.Context, e engine.Runtime, id string, c dshClient, s *modelSession, requestID, text string, allowed func() bool) string {
 	p, err := e.Exec(ctx, id, []string{"/devport-relay", "model"}, false)
 	require(err == nil, 502, "无法打开模型通道")
 	defer p.Close()

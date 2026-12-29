@@ -4,7 +4,7 @@ const { chromium } = require('playwright-core')
 const assert = require('node:assert/strict')
 const { spawn, execFileSync } = require('node:child_process')
 const { randomBytes } = require('node:crypto')
-const { mkdtempSync, rmSync } = require('node:fs')
+const { mkdtempSync, rmSync, writeFileSync } = require('node:fs')
 const { tmpdir } = require('node:os')
 const { join, resolve } = require('node:path')
 const { createServer } = require('node:net')
@@ -26,6 +26,8 @@ async function run() {
   const addr = await reserve()
   const url = 'http://' + addr
   const split = process.env.DP_TEST_SPLIT === '1'
+  const master = process.env.DP_TEST_MASTER === '1'
+  assert(!master || !split)
   const appAddr = split ? await reserve() : addr
   const data = mkdtempSync(join(tmpdir(), 'devport-browser-'))
   const password = randomBytes(20).toString('hex')
@@ -40,7 +42,7 @@ async function run() {
     DP_LISTEN: addr,
   }
   env.DP_APP_HOST = 'localhost:' + appAddr.split(':')[1]
-  const server = spawn(bin, ['serve', '-mode', split ? 'api' : 'all'], { env, stdio: 'ignore' })
+  const server = spawn(bin, ['serve', '-mode', split ? 'api' : master ? 'master' : 'standalone'], { env, stdio: 'ignore' })
   const children = [server]
   const cli = (...args) =>
     execFileSync(bin, args, { env, stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8', timeout: 90000 })
@@ -63,6 +65,16 @@ async function run() {
     assert(ready)
     execFileSync(bin, ['login', 'admin'], { env, input: password + '\n', stdio: ['pipe', 'ignore', 'pipe'] })
     signedIn = true
+    if (master) {
+      const config = join(data, 'slave.json')
+      writeFileSync(config, cli('api', 'POST', '/api/slaves', '{"name":"vm-test"}'), { mode: 0o600 })
+      children.push(spawn(resolve('bin/devport-slave'), ['-config', config], { env, stdio: 'ignore' }))
+      for (let n = 0; n < 80; n++) {
+        if (JSON.parse(cli('api', 'GET', '/api/slaves'))[0]?.resources.docker) break
+        await delay(100)
+      }
+      assert(JSON.parse(cli('api', 'GET', '/api/slaves'))[0]?.resources.docker)
+    }
     if (split) {
       for (const mode of ['worker', 'proxy']) {
         children.push(spawn(bin, ['serve', '-mode', mode, '-listen', appAddr], { env, stdio: 'ignore' }))
@@ -105,6 +117,46 @@ async function run() {
     await p.locator('[name=password]').fill(password)
     await p.locator('#login [type=submit]').click()
     await p.waitForSelector('.starter')
+    if (master) {
+      await visit('slaves')
+      await p.locator('#slave-sync').filter({ hasText: '实时更新' }).waitFor()
+      await p.locator('.node-row[data-node="vm-test"] .state.running').waitFor()
+      await act('slave-deploy')
+      await p.locator('select[name=auth]').selectOption('key')
+      assert(await p.locator('[name=private_key]').isVisible())
+      await p.keyboard.press('Escape')
+      for (const paused of [true, false]) {
+        await act('slave-manage')
+        await act('slave-drain')
+        await save()
+        await p.locator('.node-row .state').filter({ hasText: paused ? '暂停分配' : '在线' }).waitFor()
+      }
+      await act('slave-enroll')
+      await field('name', 'manual')
+      await p.locator('dialog [type=submit]').click()
+      await p.locator('#copyvalue').waitFor()
+      const manual = JSON.parse(await p.locator('#copyvalue').innerText())
+      assert.equal(manual.name, 'manual')
+      await p.keyboard.press('Escape')
+      await p.locator('#copyvalue').waitFor({ state: 'detached' })
+      await p.locator('[data-action=slave-manage][data-id=manual]').click()
+      await act('slave-rotate')
+      await field('confirm', 'manual')
+      await p.locator('dialog [type=submit]').click()
+      await p.locator('#copyvalue').waitFor()
+      assert(JSON.parse(await p.locator('#copyvalue').innerText()).token !== manual.token)
+      await p.keyboard.press('Escape')
+      await p.locator('#copyvalue').waitFor({ state: 'detached' })
+      await p.locator('[data-action=slave-manage][data-id=manual]').click()
+      await act('slave-remove')
+      await field('confirm', 'manual')
+      await save()
+      await p.locator('.node-row[data-node="manual"]').waitFor({ state: 'detached' })
+      await p.setViewportSize({ width: 390, height: 844 })
+      assert(await p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth))
+      await p.setViewportSize({ width: 1360, height: 824 })
+      console.log('PASS master slave status stream, forms, drain, manual enrollment, rotation and removal')
+    }
     await visit('members')
     await act('user-new')
     await field('name', 'developer')
@@ -153,8 +205,10 @@ async function run() {
     await act('new-ws')
     await field('name', 'smoke')
     await p.locator('select[name=template]').selectOption('dsh-test')
+    if (master) await p.locator('select[name=slave]').selectOption('vm-test')
     await save()
     await p.waitForSelector('.detailhead .state.running', { timeout: 60000 })
+    if (master) assert.equal(JSON.parse(cli('show', 'smoke')).slave, 'vm-test')
     await p.locator('.inbox.unread').click()
     await p.locator('.inboxrow.fresh.running').filter({ hasText: 'smoke' }).waitFor()
     await act('read-notices')

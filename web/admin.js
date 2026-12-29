@@ -139,7 +139,7 @@ async function sitePage() {
       '站点名称、公告和账号状态对所有组织生效。',
       btn('new-org', '新建组织', 'plus') + btn('brand', '编辑品牌与公告', 'pencil'),
     ) +
-    `<div class="panel sysline">${icon('database')}${database || (status.postgres ? 'PostgreSQL' : 'SQLite')}<span>${status.workers} 个构建线程</span>${Object.entries(
+    `<div class="panel sysline">${icon('database')}${database || (status.postgres ? 'PostgreSQL' : 'SQLite')}<span>${status.workers} 个构建线程</span>${status.mode === 'master' ? '<a class="btn" href="#slaves">管理计算节点</a>' : Object.entries(
       status.regions,
     )
       .map(([k, v]) => tag(k + (v ? ' · Docker 在线' : ' · 不可用'), v ? 'green' : 'amber'))

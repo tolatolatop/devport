@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -36,7 +37,7 @@ type Engine struct {
 }
 type Spec struct {
 	ID, Name, Image, Kind, Command string
-	CPU, Memory, Version           int
+	CPU, Memory, Version, Build    int
 	Network                        bool
 	ModelAPI                       bool
 }
@@ -45,6 +46,7 @@ type M = map[string]any
 const api = "/v1.44"
 const ownerKey = "devport.instance"
 const workspaceKey = "devport.workspace"
+const buildKey = "devport.build"
 
 func New(instance, endpoint, certDir string) (*Engine, error) {
 	e := &Engine{instance: instance, base: "http://docker" + api}
@@ -250,6 +252,19 @@ var relayArchive = sync.OnceValues(func() ([]byte, error) {
 })
 
 func (e *Engine) Start(ctx context.Context, s Spec) error {
+	// A link can drop after Docker starts the container but before the
+	// master records success. Retrying that build must not replace it.
+	labels := e.labels(s.ID)
+	if s.Build > 0 {
+		labels[buildKey] = strconv.Itoa(s.Build)
+		c, err := e.inspect(ctx, s.ID)
+		if err == nil && c.State.Running && c.Config.Labels[buildKey] == labels[buildKey] {
+			return nil
+		}
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return err
+		}
+	}
 	// Resolve tags once and use the immutable local image ID for the actual create.
 	var image struct{ ID string }
 	err := e.request(ctx, "GET", "/images/"+url.PathEscape(s.Image)+"/json", nil, &image)
@@ -296,7 +311,7 @@ func (e *Engine) Start(ctx context.Context, s Spec) error {
 	} else if s.Kind == "web" {
 		entry = []string{"/bin/sh", "-c", s.Command}
 	}
-	config := M{"Image": image.ID, "Entrypoint": entry, "Cmd": []string{}, "WorkingDir": "/workspace", "Hostname": s.Name, "Env": env, "Labels": e.labels(s.ID),
+	config := M{"Image": image.ID, "Entrypoint": entry, "Cmd": []string{}, "WorkingDir": "/workspace", "Hostname": s.Name, "Env": env, "Labels": labels,
 		"HostConfig": M{"NetworkMode": network, "Mounts": volumes, "NanoCpus": int64(s.CPU) * 1e9, "Memory": int64(s.Memory) << 20, "MemorySwap": int64(s.Memory) << 20, "PidsLimit": 512,
 			"Init": true, "CapDrop": []string{"ALL"}, "SecurityOpt": []string{"no-new-privileges:true"}, "LogConfig": M{"Type": "json-file", "Config": map[string]string{"max-size": "4m", "max-file": "2"}}}}
 	if user != "" {

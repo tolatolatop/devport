@@ -16,6 +16,7 @@ import (
 	_ "time/tzdata"
 
 	"github.com/tolatolatop/devport/internal/engine"
+	"github.com/tolatolatop/devport/internal/slave"
 )
 
 type region struct {
@@ -25,18 +26,18 @@ type region struct {
 
 func newApp(ctx context.Context, c config, dsn string, regions map[string]region) *App {
 	check(os.MkdirAll(c.Dir, 0700))
-	if c.Mode == "" {
-		c.Mode = "all"
+	if c.Mode == "" || c.Mode == "all" {
+		c.Mode = "standalone"
 	}
 	switch c.Mode {
-	case "all", "api", "proxy", "worker":
+	case "standalone", "master", "api", "proxy", "worker":
 	default:
-		panic("mode must be all, api, proxy or worker")
+		panic("mode must be standalone, master, slave, all, api, proxy or worker")
 	}
 	if c.Mode == "proxy" || c.Mode == "api" {
 		c.Workers = 0
 	}
-	if (c.Mode == "all" || c.Mode == "worker") && c.Workers < 1 || c.Workers > 64 || c.SessionHours < 1 || c.SessionHours > 24*30 {
+	if (c.Mode == "standalone" || c.Mode == "master" || c.Mode == "worker") && c.Workers < 1 || c.Workers > 64 || c.SessionHours < 1 || c.SessionHours > 24*30 {
 		panic("invalid worker count or session duration")
 	}
 	if c.AppHost == "" {
@@ -54,6 +55,10 @@ func newApp(ctx context.Context, c config, dsn string, regions map[string]region
 	}
 	s := openStore(c.Dir, dsn)
 	a := &App{Store: s, cfg: c, ctx: ctx, ready: make(chan struct{}, c.Workers), engines: map[string]*engine.Engine{}, hashes: make(chan struct{}, 4), failures: map[string][]time.Time{}}
+	if c.Mode == "master" {
+		a.fleet = newFleet()
+		regions = nil
+	}
 	for name, r := range regions {
 		if !slug.MatchString(name) {
 			panic("invalid region")
@@ -62,7 +67,7 @@ func newApp(ctx context.Context, c config, dsn string, regions map[string]region
 		check(err)
 		a.engines[name] = e
 	}
-	if a.engines["local"] == nil {
+	if a.fleet == nil && a.engines["local"] == nil {
 		panic("a local region is required")
 	}
 	if c.Mode == "worker" {
@@ -78,13 +83,16 @@ func newApp(ctx context.Context, c config, dsn string, regions map[string]region
 	return a
 }
 func (a *App) close() {
+	if a.fleet != nil {
+		a.fleet.close()
+	}
 	a.gateways.Range(func(key, value any) bool { a.drop(key.(string)); return true })
 	a.db.Close()
 }
 func serve(args []string) {
 	fs := flag.NewFlagSet("serve", flag.ExitOnError)
 	var c config
-	fs.StringVar(&c.Mode, "mode", env("DP_MODE", "all"), "all | api | worker | proxy")
+	fs.StringVar(&c.Mode, "mode", env("DP_MODE", "standalone"), "standalone | master | slave | all | api | worker | proxy")
 	fs.StringVar(&c.Dir, "data", env("DP_DATA", "data"), "private data directory")
 	fs.StringVar(&c.Listen, "listen", env("DP_LISTEN", "127.0.0.1:3170"), "HTTP listen address")
 	web := fs.String("url", os.Getenv("DP_URL"), "public origin")
@@ -93,7 +101,16 @@ func serve(args []string) {
 	fs.StringVar(&c.TLSKey, "key", os.Getenv("DP_TLS_KEY"), "TLS private key")
 	fs.IntVar(&c.Workers, "workers", 3, "number of concurrent builds")
 	fs.IntVar(&c.SessionHours, "session-hours", 12, "session lifetime")
+	slaveFile := fs.String("slave-config", env("DP_SLAVE_CONFIG", slave.DefaultConfig), "private JSON file for slave mode")
 	fs.Parse(args)
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer cancel()
+	if c.Mode == "slave" {
+		cfg, err := slave.Load(*slaveFile)
+		check(err)
+		check(slave.Run(ctx, cfg, false))
+		return
+	}
 	if *web == "" {
 		host, _, err := net.SplitHostPort(c.Listen)
 		check(err)
@@ -117,11 +134,9 @@ func serve(args []string) {
 	c.SCIM = os.Getenv("DP_SCIM_TOKEN")
 	c.Metrics = os.Getenv("DP_METRICS_TOKEN")
 	regions := map[string]region{"local": {Host: env("DP_DOCKER_HOST", "unix:///var/run/docker.sock"), CertDir: os.Getenv("DP_DOCKER_CERTS")}}
-	if raw := os.Getenv("DP_REGIONS"); raw != "" {
+	if raw := os.Getenv("DP_REGIONS"); c.Mode != "master" && raw != "" {
 		check(json.Unmarshal([]byte(raw), &regions))
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
-	defer cancel()
 	a := newApp(ctx, c, os.Getenv("DP_DATABASE_URL"), regions)
 	defer a.close()
 	check(a.serve(ctx))

@@ -160,3 +160,20 @@ CREATE TABLE IF NOT EXISTS oidc_states (
     expires BIGINT NOT NULL,
     data LONGTEXT NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE TABLE IF NOT EXISTS slaves (
+    name VARBINARY(64) PRIMARY KEY,
+    token_hash VARBINARY(64) NOT NULL,
+    pending_hash VARBINARY(64) NOT NULL,
+    data LONGTEXT NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
+
+CREATE TABLE IF NOT EXISTS slave_assignments (
+    workspace VARBINARY(64) PRIMARY KEY,
+    slave_name VARBINARY(64) NOT NULL,
+    cpu INTEGER NOT NULL,
+    memory_mb INTEGER NOT NULL,
+    INDEX assignments_slave(slave_name),
+    FOREIGN KEY(workspace) REFERENCES workspaces(id) ON DELETE CASCADE,
+    FOREIGN KEY(slave_name) REFERENCES slaves(name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;

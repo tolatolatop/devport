@@ -56,6 +56,14 @@ func openStore(dir, dsn string) *Store {
 			}
 			q.put("share_index", "1")
 		}
+		if q.setting("slave_index", "") != "1" {
+			for _, w := range objects[Workspace](q, "SELECT data FROM workspaces") {
+				if w.Slave != "" {
+					q.bindSlave(w)
+				}
+			}
+			q.put("slave_index", "1")
+		}
 		if q.setting("directory_index", "") != "1" {
 			// Before directory support a SCIM user's immutable ID was also
 			// their userName. Retain IDs, OIDC links and workspace ownership.

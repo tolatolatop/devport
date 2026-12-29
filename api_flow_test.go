@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/tolatolatop/devport/internal/slave"
 )
 
 // Both modes use real HTTP requests, account authentication, Docker, and the
@@ -26,6 +28,17 @@ func TestAPIFlow(t *testing.T) {
 
 	// Bootstrap the site. Only the admin prepares the template and invite.
 	admin := f.login("admin", adminPass)
+	master := mode == "offline" && os.Getenv("DP_TEST_MASTER") == "1"
+	if master {
+		var cfg slave.Config
+		decodeFlow(t, f.call(admin, "POST", "/api/slaves", object{"name": "flow-vm"}, 201), &cfg)
+		runAgent(t, cfg)
+		awaitCluster(t, "API flow VM", func() bool {
+			var nodes []slaveView
+			decodeFlow(t, f.call(admin, "GET", "/api/slaves", nil, 200), &nodes)
+			return len(nodes) == 1 && nodes[0].Online && nodes[0].Resources.Docker
+		})
+	}
 	const email = "flow@example.test"
 	invitation := f.call(admin, "POST", "/api/invitations", object{"email": email}, 200)
 	var invite struct{ Invite string }
@@ -59,7 +72,7 @@ func TestAPIFlow(t *testing.T) {
 
 	var w Workspace
 	decodeFlow(t, f.call(user, "POST", "/api/workspaces", object{"name": "api-flow", "template": "dsh-chat"}, 200), &w)
-	if !idPattern.MatchString(w.ID) || w.Owner != "flow" || w.Name != "api-flow" {
+	if !idPattern.MatchString(w.ID) || w.Owner != "flow" || w.Name != "api-flow" || master && w.Slave != "flow-vm" {
 		t.Fatal("unexpected workspace ownership")
 	}
 	base := "/api/workspaces/" + w.ID

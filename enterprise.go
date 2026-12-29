@@ -23,7 +23,7 @@ func (a *App) enterpriseRoutes() {
 		}
 		for _, id := range in.IDs {
 			w := q.authorized(i, id)
-			updated := q.change(i, w, in.Action, "", all)
+			updated := a.change(q, i, w, in.Action, "", all)
 			all[positions[id]] = updated
 			result = append(result, updated)
 		}

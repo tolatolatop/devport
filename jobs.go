@@ -4,14 +4,23 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/tolatolatop/devport/internal/engine"
 	"sync"
 	"time"
+
+	"github.com/tolatolatop/devport/internal/engine"
+	"github.com/tolatolatop/devport/internal/slave"
 )
 
-const pendingJobs = "SELECT data FROM workspaces WHERE status IN ('starting','stopping','deleting') AND lease<? ORDER BY lease,id LIMIT 1"
-
 func (a *App) claim() (w Workspace, ok bool) {
+	// A legacy worker must never consume a job that requires a live slave,
+	// even if operators accidentally point both deployments at one database.
+	const pending = "SELECT data FROM workspaces WHERE status IN ('starting','stopping','deleting') AND lease<?"
+	const order = " ORDER BY lease,id LIMIT 1"
+	filter := " AND NOT EXISTS (SELECT 1 FROM slave_assignments a WHERE a.workspace=workspaces.id)"
+	if a.fleet != nil {
+		filter = " AND EXISTS (SELECT 1 FROM slave_assignments a WHERE a.workspace=workspaces.id)"
+	}
+	pendingJobs := pending + filter + order
 	var raw string
 	if !a.one(pendingJobs, now()).into(&raw) {
 		return
@@ -72,15 +81,21 @@ func (a *App) startWorkers(ctx context.Context, wg *sync.WaitGroup) {
 func (a *App) build(parent context.Context, w Workspace) {
 	ctx, cancel := context.WithTimeout(parent, 80*time.Second)
 	defer cancel()
-	e := a.engines[w.Template.Region]
+	e := a.backend(w)
 	a.drop(w.ID)
 	var err error
 	switch {
+	case e == nil && w.Slave != "" && a.fleet != nil:
+		err = slave.ErrOffline
 	case e == nil:
 		err = errors.New("未配置工作区所在区域")
 	case w.Status == "starting":
 		t := w.Template
-		err = e.Start(ctx, engine.Spec{ID: w.ID, Name: w.Name, Image: t.Image, Kind: t.Kind, Command: t.Command, CPU: t.CPU, Memory: t.Memory, Network: t.Network, Version: t.Version, ModelAPI: t.ModelAPI})
+		var build int
+		if w.Slave != "" {
+			build = w.Build
+		}
+		err = e.Start(ctx, engine.Spec{ID: w.ID, Build: build, Name: w.Name, Image: t.Image, Kind: t.Kind, Command: t.Command, CPU: t.CPU, Memory: t.Memory, Network: t.Network, Version: t.Version, ModelAPI: t.ModelAPI})
 		if err == nil {
 			err = a.awaitReady(ctx, e, w)
 		}
@@ -99,7 +114,16 @@ func (a *App) build(parent context.Context, w Workspace) {
 		if parent.Err() != nil {
 			return
 		} // a different replica can retry the idempotent job
+		if w.Slave != "" && errors.Is(err, slave.ErrOffline) {
+			// Keep the durable intent and the original volume location. A
+			// delayed lease prevents an offline VM from starving other jobs.
+			current.Problem = "计算节点或 Docker 暂时不可用，恢复后自动重试"
+			q.save(current)
+			q.exec("UPDATE workspaces SET lease=? WHERE id=?", now()+5, w.ID)
+			return
+		}
 		i := system(w.Org)
+		current.Problem = ""
 		current.Changed = now()
 		switch {
 		case err != nil:
@@ -138,7 +162,7 @@ func (a *App) build(parent context.Context, w Workspace) {
 		q.notify(current, current.Status)
 	})
 }
-func (a *App) awaitReady(ctx context.Context, e *engine.Engine, w Workspace) error {
+func (a *App) awaitReady(ctx context.Context, e engine.Runtime, w Workspace) error {
 	if w.Template.Port == 0 {
 		ok, err := e.Running(ctx, w.ID)
 		if err != nil {
@@ -149,7 +173,7 @@ func (a *App) awaitReady(ctx context.Context, e *engine.Engine, w Workspace) err
 		}
 		return nil
 	}
-	g := a.gateway(w)
+	g := a.gatewayFor(w, e)
 	tick := time.NewTicker(200 * time.Millisecond)
 	defer tick.Stop()
 	for n := 0; ; n++ {
@@ -239,34 +263,43 @@ func (a *App) maintain(ctx context.Context) {
 	a.signal()
 	// Take one filtered view per Docker region. A transport failure must not
 	// mark healthy workspaces stopped or remove any container.
-	byRegion := map[string][]Workspace{}
+	byEngine := map[engine.Runtime][]Workspace{}
 	for _, w := range running {
-		byRegion[w.Template.Region] = append(byRegion[w.Template.Region], w)
+		if e := a.backend(w); e != nil {
+			byEngine[e] = append(byEngine[e], w)
+		}
 	}
-	for name, workspaces := range byRegion {
-		e := a.engines[name]
-		if e == nil {
+	var scans sync.WaitGroup
+	slots := make(chan struct{}, 32)
+	for e, workspaces := range byEngine {
+		slots <- struct{}{}
+		scans.Go(func() {
+			defer func() { <-slots }()
+			background("docker scan", func() { a.reconcile(ctx, e, workspaces) })
+		})
+	}
+	scans.Wait()
+}
+
+func (a *App) reconcile(ctx context.Context, e engine.Runtime, workspaces []Workspace) {
+	inspect, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	active, err := e.Active(inspect)
+	if err != nil {
+		return
+	}
+	for _, w := range workspaces {
+		if active[w.ID] {
 			continue
 		}
-		inspect, cancel := context.WithTimeout(ctx, 5*time.Second)
-		active, err := e.Active(inspect)
-		cancel()
-		if err != nil {
-			continue
-		}
-		for _, w := range workspaces {
-			if active[w.ID] {
-				continue
+		a.write(func(q query) {
+			cur, exists := q.ws(w.ID)
+			if !exists || cur.Build != w.Build || cur.Status != "running" || a.backend(cur) != e {
+				return
 			}
-			a.write(func(q query) {
-				cur, exists := q.ws(w.ID)
-				if !exists || cur.Build != w.Build || cur.Status != "running" {
-					return
-				}
-				q.transition(system(w.Org), &cur, "stopping", "container exited")
-			})
-			a.signal()
-		}
+			q.transition(system(w.Org), &cur, "stopping", "container exited")
+		})
+		a.signal()
 	}
 }
 func (a *App) schedule(q query, o Organization, clock time.Time) []Workspace {
@@ -278,9 +311,17 @@ func (a *App) schedule(q query, o Organization, clock time.Time) []Workspace {
 	running := []Workspace{}
 	for n := range list {
 		w := &list[n]
+		if (w.Slave != "") != (a.fleet != nil) {
+			continue
+		}
 		t := o.Templates[w.Template.Name]
 		if w.Owner == "" {
-			if t.Disabled || w.Template.Version != t.Version || pool[t.Name] >= t.Warm {
+			draining := false
+			if w.Slave != "" {
+				rec, _ := q.slaveRecord(w.Slave)
+				draining = rec.Draining
+			}
+			if draining || t.Disabled || w.Template.Version != t.Version || pool[t.Name] >= t.Warm {
 				if !w.busy() {
 					q.transition(i, w, "deleting", "pool")
 				}
@@ -333,6 +374,10 @@ func (a *App) schedule(q query, o Organization, clock time.Time) []Workspace {
 				q.notify(*w, "quota")
 				continue
 			}
+			if msg := a.place(q, w, false); msg != "" {
+				q.event(i, "schedule.denied", w.ID, msg)
+				continue
+			}
 			q.transition(i, w, "starting", "schedule")
 		case "dormant":
 			if p.DeleteAfter > 0 && ts-w.Changed >= int64(p.DeleteAfter)*86400 {
@@ -347,7 +392,7 @@ func (a *App) schedule(q query, o Organization, clock time.Time) []Workspace {
 		for n := pool[t.Name]; n < t.Warm; n++ {
 			id := random(12)
 			w := Workspace{ID: id, Org: o.Name, Name: "warm-" + id[:12], Created: ts, Template: t, Shares: map[string]string{}}
-			if quota(o, list, w, true) != "" {
+			if quota(o, list, w, true) != "" || a.place(q, &w, true) != "" {
 				break
 			}
 			q.transition(i, &w, "starting", "prebuild")

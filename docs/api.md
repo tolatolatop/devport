@@ -6,7 +6,7 @@
 
 ## 例子
 
-使用 CLI 可以避免在 shell 历史里记录登录密码。通过 `devport api` 发送的 JSON 仍会作为命令参数，请勿在命令行写入敏感数据。
+使用 CLI 可以避免在 shell 历史里记录登录密码。含凭据的 JSON 用 `devport api 方法 路径 -` 从标准输入读取，请勿在命令行写入敏感数据。
 
 ```sh
 export PATH="$PWD/bin:$PATH"
@@ -66,7 +66,30 @@ with urllib.request.urlopen(req, timeout=10) as response:
 
 目录预配使用独立的 [SCIM 用户与组接口](enterprise.md#scim-目录同步)。
 
+## 计算节点
+
+以下管理接口只在 `master` 模式注册，需要站点管理员权限。涉及节点或 SSH 凭据时，公开地址须为 HTTPS 或本机回环 HTTP。节点名以小写字母开头，后续允许小写字母、数字和连字符，总长 1–40，保留 `local` 和 `auto`。操作示例见[部署指南](cluster.md)。
+
+| 方法和路径 | 请求与结果 |
+| --- | --- |
+| `GET /api/slaves` | 全站节点数组，含当前在线状态、资源与工作区数量 |
+| `GET /api/slaves/watch` | WebSocket。建立后立即发送同格式 JSON 数组，之后每 5 秒复查会话和权限并推送快照。浏览器可用 `?org=组织名` 选择组织 |
+| `POST /api/slaves` | `{"name":"east-vm"}` 手动登记，201 返回包含 `master`、`instance`、`name` 和 `token` 的私有配置，只显示一次 |
+| `POST /api/slaves/{name}/rotate` | `{"confirm":"east-vm"}` 立即撤销手动节点原凭据，断开原连接，返回新配置，保留工作区绑定 |
+| `POST /api/slaves/{name}/deploy` | 首次传 SSH 目标和凭据。重新部署时只需凭据，只允许原目标及指纹。200 返回 `name`、`online:true` 和 `resources`。SSH 成功后等待 15 秒仍未收到新连接的报告时，202 返回 `online:false`，可继续查询状态 |
+| `PATCH /api/slaves/{name}` | `{"draining":true}` 暂停新分配，传 `false` 恢复 |
+| `POST /api/slaves/{name}/uninstall` | SSH 凭据加 `confirm` 节点名，卸载已托管的服务并撤销登记 |
+| `DELETE /api/slaves/{name}` | `{"confirm":"east-vm"}` 仅撤销登记和连接，不访问 VM |
+
+SSH 目标字段为 `host`、`port`（默认 22）、`user`、`host_key_sha256`（例如 `SHA256:…`）。认证使用 `password` 或 `private_key`，加密私钥同时提供 `passphrase`。不接收用户提供的安装命令。指纹、SSH、预检或远端服务操作失败返回 502。若 SSH 执行中断且结果未知，保留登记与待验证的节点凭据，可查询状态或向原目标重试。目标冲突、并发变更同一节点或仍有工作区绑定时移除节点返回 409。并发节点变更达到 8 项返回 429。
+
+节点列表含 `name`、`created`、`draining`、`busy`、`online`、`last_seen`、`workspaces`、`reserved_cpu`、`reserved_memory_mb`、`resources` 和可选的 `ssh` 目标。`resources` 提供 `hostname`、`arch`、`cpu`、`load_1m`、`memory_mb`、`available_mb`、`disk_mb`、`disk_free_mb`、`uptime_seconds` 和 `docker`。离线时上一次报告仅供参考，master 重启会清空内存中的报告，等待重新上报。
+
+仅供 slave 的接口使用独立的 `Authorization: Bearer <节点令牌>` 和 `X-DevPort-Instance: <部署标识>`。`GET /api/slaves/{name}/verify` 成功返回 204。`GET /api/slaves/{name}/connect` 使用 `devport.slave.v1` WebSocket 子协议，预检带 `X-DevPort-Probe: 1`，不替换在线连接。该令牌不能登录用户接口，用户会话也不能冒充节点。
+
 ## 模板与工作区
+
+单机内置模板区域为 `local`。master 模式下，`GET /api/organization` 的 `mode` 为 `master`，`regions` 返回 `auto` 和已登记节点名。模板的 `region` 可选择 `auto` 或固定节点，已发布的模板不允许变更区域。
 
 标识最多 40 个字符，以小写字母开头，其余可使用小写字母、数字和连字符。创建或更新模板用 `PUT /api/templates/{name}`。首次发布 `version` 为 0，后续提交当前版本号，版本不匹配返回 409。可用 `GET /api/templates/{name}/versions` 读取最近 100 个版本。工作区创建绑定具体模板版本，选择更新时复用已有卷。
 
@@ -99,7 +122,7 @@ with urllib.request.urlopen(req, timeout=10) as response:
 | 方法和路径 | 行为 |
 | --- | --- |
 | `GET /api/workspaces` | 当前用户在本组织中可见的工作区 |
-| `POST /api/workspaces` | 传入 `name`、`template`、可选 `ttl_minutes` 和 `schedule` |
+| `POST /api/workspaces` | 传入 `name`、`template`、可选 `ttl_minutes` 和 `schedule`。master 的自动模板可传 `slave` 指定节点，否则自动分配。响应的 `slave` 为实际绑定节点，没有可用容量时返回 503 |
 | `GET /api/workspaces/{id}` | 状态、当前版本、最近活动、共享和权限 |
 | `PATCH /api/workspaces/{id}` | 可单独提交 `schedule`、`ttl_minutes`、`favorite` 或完整的 `shares` 映射，如 `{"shares":{"alice":"connect","bob":"view"}}` |
 | `POST /api/workspaces/{id}/start`、`/stop`、`/update` | 异步启动、停止、升级后启动。升级需要先停止 |
@@ -121,6 +144,6 @@ with urllib.request.urlopen(req, timeout=10) as response:
 
 ## 监控
 
-`GET /healthz` 检查控制面数据库。`GET /metrics` 返回 Prometheus 文本。`GET /api/status` 向站点管理员返回数据库类型、区域状态和节点心跳。`database` 字段取值为 `sqlite`、`postgres` 或 `mysql`。保留的 `postgres` 布尔字段仅在使用 PostgreSQL 时为 `true`。响应不含连接串。
+`GET /healthz` 检查控制面数据库。`GET /metrics` 返回 Prometheus 文本。`GET /api/status` 向站点管理员返回数据库类型、区域状态和节点心跳。`database` 字段取值为 `sqlite`、`postgres` 或 `mysql`。保留的 `postgres` 布尔字段仅在使用 PostgreSQL 时为 `true`。响应不含连接串。`mode` 标明运行模式。master 的 `regions` 给出每个 slave 的在线与 Docker 综合状态。`/metrics` 增加按 `name` 区分的 `devport_slave_up`、`devport_slave_docker_up` 和 `devport_slave_last_seen_seconds`（最后报告的 Unix 秒）。
 
 `GET /api/insights` 汇总模板运行时长、启动次数、配额和预构建库存。`GET /api/audit` 支持 `actor`、`action`、`target` 精确匹配，`limit` 最多 1,000 条，下一页传入上页最后一条的 `id` 作为 `before`。

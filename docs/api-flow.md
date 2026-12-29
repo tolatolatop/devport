@@ -16,6 +16,7 @@ make api-test
 | 命令 | 执行范围 |
 | --- | --- |
 | `make api-test` | 在测试进程启动真实 HTTP 服务，使用 SQLite、Docker 和 DeepSeek Harness。仅替换最后一段到模型厂商的 HTTP 请求，检查目标、鉴权和消息内容。无需模型密钥。 |
+| `DP_TEST_MASTER=1 make api-test` | 通过 HTTP 手动注册测试节点，在同一测试进程启动使用真实 WebSocket 和 Docker 的 slave，验证工作区绑定和上述全部步骤。 |
 | `make api-live` | 编译并启动独立的 `bin/devport serve`，调用 [DeepSeek Chat API](https://api-docs.deepseek.com/)。正常路径只发一次计费请求，实际费用由提供方决定。 |
 
 真实验证时在终端运行 `make api-live`，按提示输入临时密钥，输入不回显。也可以通过标准输入或 CI 密钥变量 `DEEPSEEK_API_KEY` 注入。请勿在命令参数、源码或日志中填写密钥。普通 `make test` 和 `make check` 会跳过此用例。

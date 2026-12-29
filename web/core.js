@@ -99,6 +99,7 @@ export function toast(text, error = false) {
 }
 export function close() {
   if (dialog.open) dialog.close()
+  dialog.querySelector('[data-sensitive]')?.remove()
 }
 export function modal(title, body, submit, save = '保存', opts = {}) {
   close()
@@ -125,7 +126,10 @@ export function modal(title, body, submit, save = '保存', opts = {}) {
       }
     } catch (ex) {
       if (!f.isConnected || !dialog.open) toast(ex.message, true)
-      else err.textContent = ex.message
+      else {
+        err.textContent = ex.message
+        err.scrollIntoView({ block: 'nearest' })
+      }
     } finally {
       b.disabled = false
     }

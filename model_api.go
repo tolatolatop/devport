@@ -125,8 +125,7 @@ func (a *App) modelAPI(rw http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
 	a.touch(w.ID)
-	engine := a.engines[w.Template.Region]
-	require(engine != nil, 503, "工作区区域不可用")
+	engine := g.backend
 	cookie, err := g.cookie(ctx, engine, w.ID)
 	require(err == nil, 502, "无法登录工作区应用")
 	client := dshClient{transport: g.transport, cookie: cookie}

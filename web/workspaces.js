@@ -43,6 +43,7 @@ const states = {
 const status = (w) => `<span class="state ${w.status}"><i></i>${states[w.status]}</span>`
 const path = (id) => 'workspaces/' + id
 const spec = (t) => `${t.cpu} 核 · ${mem(t.memory_mb)} · ${t.cost} 单位`
+const regionLabel = (name) => (S.context.mode === 'master' && name === 'auto' ? '自动选择' : name)
 const visible = () =>
   Object.values(S.o.templates)
     .filter((t) => !t.disabled)
@@ -84,7 +85,7 @@ function card(t) {
   return `<article class="template">
     <div class="flex">${tile(t, 'big')}<div><h3>${esc(t.name)}</h3><small>${kindTitle(t)}</small></div><div class="spacer"></div>${tag(t.disabled ? '已停用' : 'v' + t.version)}</div>
     <p>${esc(t.description || t.image)}</p>
-    <div class="specs">${icon('cpu', 16)} ${t.cpu} 核 ${icon('memory-stick', 16)} ${mem(t.memory_mb)} ${icon('map-pin', 16)} ${esc(t.region)}</div>
+    <div class="specs">${icon('cpu', 16)} ${t.cpu} 核 ${icon('memory-stick', 16)} ${mem(t.memory_mb)} ${icon('map-pin', 16)} ${esc(regionLabel(t.region))}</div>
     <footer>${can('template.manage') ? btn('template-edit', '配置', 'settings-2', 'ghost', t.name) + btn('versions', '', 'history', 'ghost', t.name, '版本历史') : ''}<div class="spacer"></div>${can('workspace.create') && !t.disabled ? btn('new-ws', '使用模板', 'plus', '', t.name) : ''}</footer>
   </article>`
 }
@@ -177,7 +178,7 @@ export async function detailPage(id) {
   const props = {
     所有者: w.owner,
     模板: t.name + ' · v' + t.version,
-    运行区域: t.region,
+    运行区域: w.slave || regionLabel(t.region),
     计算资源: spec(t),
     网络: t.network ? 'Docker Bridge' : '仅容器回环',
     ...(t.model_api ? { 模型接口: 'DeepSeek · 工作区所有者单独授权' } : {}),
@@ -222,7 +223,10 @@ function newWorkspace(name) {
   const update = () => {
     const t = S.o.templates[f.elements.template.value]
     $('#tpl-summary').innerHTML =
-      `<div class="summary">${tile(t)}<div><b>${spec(t)}</b><small>${esc(t.region)} · ${t.network ? '允许网络' : '隔离网络'} · v${t.version}</small></div></div>`
+      `<div class="summary">${tile(t)}<div><b>${spec(t)}</b><small>${esc(regionLabel(t.region))} · ${t.network ? '允许网络' : '隔离网络'} · v${t.version}</small></div></div>` +
+      (S.context.mode === 'master' && t.region === 'auto'
+        ? select('计算节点', 'slave', { '': '根据空闲资源自动选择', ...objOptions(S.context.regions.filter((k) => k !== 'auto')) }, '')
+        : '')
   }
   f.elements.template.onchange = update
   update()
@@ -338,9 +342,11 @@ function templateForm(original, from) {
       cost: 1,
       cpu: 1,
       memory_mb: 512,
-      region: 'local',
+      region: S.context.mode === 'master' ? 'auto' : 'local',
       version: 0,
     }
+  const regions = Object.fromEntries(S.context.regions.map((k) => [k, regionLabel(k)]))
+  if (original && !S.context.regions.includes(original.region)) regions[original.region] = original.region + '（已移除）'
   const groupNames = Object.keys(S.o.groups)
   const groups = groupNames.map((name) => check(name, 'group_' + name, t.groups?.includes(name))).join('')
   const f = modal(
@@ -350,7 +356,7 @@ function templateForm(original, from) {
     ${field('描述', 'description', t.description, 'text', 'maxlength="200"')}
     ${field('本地镜像', 'image', t.image, 'text', 'required', '仅使用区域节点上已经存在的镜像。')}
     <div id="web-fields">${textArea('启动命令', 'command', t.command)}${num('应用端口', 'port', t.port || 8080, 1, 65535)}</div>
-    <div class="grid2">${select('运行区域', 'region', objOptions(S.context.regions), t.region, original ? 'disabled' : '')}${num('预构建数量', 'prebuilds', t.prebuilds || 0, 0, 20)}
+    <div class="grid2">${select('运行区域', 'region', regions, t.region, original ? 'disabled' : '')}${num('预构建数量', 'prebuilds', t.prebuilds || 0, 0, 20)}
     ${num('CPU 核数', 'cpu', t.cpu, 1, 64)}${num('内存（MB）', 'memory_mb', t.memory_mb, 128, 262144)}
     ${num('每个工作区的配额单位', 'cost', t.cost, 1, 10000)}</div>
     <details><summary>模板调度与升级</summary>

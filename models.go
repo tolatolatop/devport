@@ -107,6 +107,7 @@ type Workspace struct {
 	Owner     string            `json:"owner"`
 	Name      string            `json:"name"`
 	Template  Template          `json:"template"`
+	Slave     string            `json:"slave,omitempty"`
 	Status    string            `json:"status"`
 	Problem   string            `json:"error,omitempty"`
 	Created   int64             `json:"created"`

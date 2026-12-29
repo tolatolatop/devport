@@ -23,6 +23,7 @@ import {
 } from './core.js'
 import { workspacePage, workspaceAction, filterItems, templatesPage, detailPage } from './workspaces.js'
 import { adminPage, adminAction } from './admin.js'
+import { slavesPage, slaveAction, startFeed, stopFeed } from './slaves.js'
 let generation = 0,
   timer,
   busy = false
@@ -101,6 +102,7 @@ const titles = {
   insights: '使用分析',
   audit: '审计日志',
   policy: '运行策略',
+  slaves: '计算节点',
   site: '站点设置',
   profile: '个人设置',
 }
@@ -116,6 +118,7 @@ function nav() {
     ['insights', 'chart-column', can('insights.read')],
     ['audit', 'scroll-text', can('audit.read')],
     ['系统'],
+    ['slaves', 'server', S.me.admin && S.context.mode === 'master'],
     ['site', 'settings', S.me.admin],
     ['profile', 'user-round'],
   ]
@@ -190,10 +193,13 @@ async function refresh(silent = false) {
     let pageHTML
     if (S.page === 'workspaces') pageHTML = id ? await detailPage(id) : workspacePage()
     else if (S.page === 'templates') pageHTML = templatesPage()
+    else if (S.page === 'slaves') pageHTML = await slavesPage()
     else pageHTML = await adminPage(S.page)
     if (ticket !== generation) return
+    stopFeed()
     root.innerHTML = shell()
     $('#page').innerHTML = pageHTML
+    if (S.page === 'slaves') startFeed()
     if (pos != null && $('#search')) {
       $('#search').focus()
       $('#search').setSelectionRange(pos, pos)
@@ -322,6 +328,7 @@ async function act(a, id, el) {
       toast('已复制')
       return
   }
+  if (a.startsWith('slave-')) return slaveAction(a, id)
   if (await workspaceAction(a, id, el)) return
   await adminAction(a, id, el)
 }

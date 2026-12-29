@@ -186,8 +186,7 @@ func (a *App) clone(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	token := a.gitToken(ctx, p, i.Name)
 	a.event(i, "git.clone", ws.ID, p.Host+"/"+in.Repo)
-	e := a.engines[ws.Template.Region]
-	found(e != nil)
+	e := a.requireBackend(ws)
 	proc, err := e.Exec(ctx, ws.ID, []string{"sh", "-c", cloneScript, "git", p.Username, "https://" + p.Host + "/" + in.Repo}, false)
 	require(err == nil, 502, "无法启动 Git")
 	defer proc.Close()
