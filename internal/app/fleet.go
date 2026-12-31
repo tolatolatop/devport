@@ -149,25 +149,39 @@ func (q query) slaveAuth(name, hash string) (allowed, pending bool) {
 func (a *App) slaveConnect(w http.ResponseWriter, r *http.Request) {
 	name, token := r.PathValue("name"), bearer(r)
 	require(slave.SecureOrigin(a.cfg.URL), 403, "计算节点连接需要 HTTPS 或本机回环地址")
-	require(slave.ValidName(name) && len(token) == 64 && match(a.Instance, r.Header.Get("X-DevPort-Instance")), 401, "节点身份无效")
+	require(slave.ValidName(name), 401, "节点身份无效")
+	if len(token) != 64 || !match(a.Instance, r.Header.Get("X-DevPort-Instance")) {
+		a.diagnose("warn", "节点", "%s · %s · 凭据格式或集群标识不匹配", name, remote(r))
+		fail(401, "节点身份无效")
+	}
 	hash := digest(token)
 	allowed, _ := a.slaveAuth(name, hash)
-	require(allowed, 401, "节点身份无效")
+	if !allowed {
+		a.diagnose("warn", "节点", "%s · %s · 节点未登记或令牌不匹配", name, remote(r))
+		fail(401, "节点身份无效")
+	}
 	if r.PathValue("op") == "verify" {
+		a.diagnose("info", "节点", "%s · %s · 身份验证通过", name, remote(r))
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	require(r.Header.Get("Sec-WebSocket-Protocol") == slave.Protocol, 400, "节点协议版本不兼容")
+	if r.Header.Get("Sec-WebSocket-Protocol") != slave.Protocol {
+		a.diagnose("warn", "节点", "%s · 协议版本不兼容，要求 %s", name, slave.Protocol)
+		fail(400, "节点协议版本不兼容")
+	}
 	ws, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{slave.Protocol}})
 	if err != nil {
+		a.diagnose("warn", "节点", "%s · WebSocket 升级失败，请检查代理", name)
 		return
 	}
 	defer ws.CloseNow()
 	if r.Header.Get("X-DevPort-Probe") == "1" {
+		a.diagnose("info", "节点", "%s · WebSocket 预检通过", name)
 		return
 	}
 	c, err := slave.NewClient(r.Context(), ws)
 	if err != nil {
+		a.diagnose("error", "节点", "%s · WebSocket 会话初始化失败", name)
 		return
 	}
 	defer c.Close()
@@ -177,12 +191,22 @@ func (a *App) slaveConnect(w http.ResponseWriter, r *http.Request) {
 	tick := time.NewTicker(10 * time.Second)
 	defer tick.Stop()
 	first := true
+	var docker bool
 	for {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 		report, err := c.Report(ctx)
 		cancel()
 		if err != nil {
+			a.diagnose("warn", "节点", "%s · 获取资源报告失败 · %T", name, err)
 			return
+		}
+		if first || docker != report.Docker {
+			docker = report.Docker
+			level, status := "info", "正常"
+			if !docker {
+				level, status = "warn", "不可用"
+			}
+			a.diagnose(level, "节点", "%s · Docker %s · CPU %d 核 · 可用内存 %d/%d MB · 可用磁盘 %d MB", name, status, report.CPU, report.AvailableMB, report.MemoryMB, report.DiskFreeMB)
 		}
 		if first {
 			var old *slave.Client
@@ -203,6 +227,8 @@ func (a *App) slaveConnect(w http.ResponseWriter, r *http.Request) {
 			if old != nil {
 				old.Close()
 			}
+			a.diagnose("info", "节点", "%s · %s · 已上线 · 替换旧连接 %t", name, remote(r), old != nil)
+			defer a.diagnose("warn", "节点", "%s · %s · WebSocket 连接结束", name, remote(r))
 			first = false
 			a.signal()
 		} else {

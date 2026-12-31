@@ -197,7 +197,7 @@ func (a *App) ssh(i Identity, rw http.ResponseWriter, r *http.Request) any {
 		}
 		go func() {
 			defer func() { <-sem }()
-			background("ssh channel", func() {
+			a.background("ssh channel", func() {
 				switch ch.ChannelType() {
 				case "session":
 					a.sessionChannel(ctx, ch, i, w, e)

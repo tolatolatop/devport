@@ -1831,3 +1831,72 @@ details .check {
     grid-row: 3 / 5;
   }
 }
+
+.log-tools {
+  display: grid;
+  grid-template-columns: 1fr 140px 140px;
+  gap: 10px;
+}
+.log-summary {
+  display: flex;
+  justify-content: space-between;
+  margin: 14px 0 8px;
+  color: var(--muted);
+  font-size: 13px;
+}
+#logs .tablewrap {
+  max-height: 65vh;
+}
+#logs th {
+  position: sticky;
+  top: 0;
+}
+#logs td {
+  padding: 11px 20px;
+  vertical-align: top;
+}
+#logs td:last-child {
+  width: 100%;
+  min-width: 260px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#logs time {
+  color: var(--sub);
+  font-size: 12px;
+}
+.log-info {
+  color: var(--deep);
+}
+.log-warn {
+  color: #945200;
+}
+.log-error {
+  color: var(--red);
+}
+@media (max-width: 720px) {
+  .log-tools {
+    grid-template-columns: 1fr 1fr;
+  }
+  .log-tools label:first-child {
+    grid-column: 1 / -1;
+  }
+  #logs thead {
+    display: none;
+  }
+  #logs tr {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px 12px;
+    padding: 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  #logs td {
+    padding: 0;
+    border: 0;
+    min-width: 0;
+  }
+  #logs td:last-child {
+    min-width: 0;
+  }
+}

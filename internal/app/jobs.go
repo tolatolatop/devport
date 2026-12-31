@@ -49,7 +49,7 @@ func (a *App) startWorkers(ctx context.Context, wg *sync.WaitGroup) {
 				case <-a.ready:
 				case <-tick.C:
 				}
-				background("provisioner", func() {
+				a.background("provisioner", func() {
 					for ctx.Err() == nil {
 						w, ok := a.claim()
 						if !ok {
@@ -68,7 +68,7 @@ func (a *App) startWorkers(ctx context.Context, wg *sync.WaitGroup) {
 		tick := time.NewTicker(15 * time.Second)
 		defer tick.Stop()
 		for {
-			background("scheduler", func() { a.maintain(ctx) })
+			a.background("scheduler", func() { a.maintain(ctx) })
 			select {
 			case <-ctx.Done():
 				return
@@ -81,6 +81,8 @@ func (a *App) startWorkers(ctx context.Context, wg *sync.WaitGroup) {
 func (a *App) build(parent context.Context, w Workspace) {
 	ctx, cancel := context.WithTimeout(parent, 80*time.Second)
 	defer cancel()
+	start := time.Now()
+	a.diagnose("info", "工作区", "%s/%s · %s · %s · 构建 #%d 开始", w.Org, w.Name, w.Slave, w.Status, w.Build)
 	e := a.backend(w)
 	a.drop(w.ID)
 	var err error
@@ -102,6 +104,17 @@ func (a *App) build(parent context.Context, w Workspace) {
 	default:
 		err = e.Stop(ctx, w.ID, w.Status == "deleting")
 	}
+	level, result := "info", "完成"
+	if err != nil {
+		level, result = "error", "操作失败"
+		for _, known := range []error{slave.ErrOffline, engine.ErrMissingImage, engine.ErrNotFound, engine.ErrForeign, context.DeadlineExceeded, context.Canceled} {
+			if errors.Is(err, known) {
+				result = known.Error()
+				break
+			}
+		}
+	}
+	a.diagnose(level, "工作区", "%s/%s · %s · %s · 构建 #%d %s · %d ms", w.Org, w.Name, w.Slave, w.Status, w.Build, result, time.Since(start).Milliseconds())
 	if err != nil || a.cfg.Mode == "worker" {
 		a.drop(w.ID)
 	}
@@ -275,7 +288,7 @@ func (a *App) maintain(ctx context.Context) {
 		slots <- struct{}{}
 		scans.Go(func() {
 			defer func() { <-slots }()
-			background("docker scan", func() { a.reconcile(ctx, e, workspaces) })
+			a.background("docker scan", func() { a.reconcile(ctx, e, workspaces) })
 		})
 	}
 	scans.Wait()

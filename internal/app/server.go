@@ -42,6 +42,7 @@ type App struct {
 	cfg            config
 	engines        map[string]*engine.Engine
 	fleet          *fleet
+	logs           *diagnostics
 	mux            *http.ServeMux
 	oidc           *SSO
 	sshKey         ssh.Signer
@@ -182,15 +183,22 @@ func (a *App) mutate(method, route string, f mutation) {
 }
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.requests.Add(1)
+	start := time.Now()
 	defer func() {
 		if x := recover(); x != nil {
 			if x == http.ErrAbortHandler {
 				panic(x)
 			}
 			if e, ok := x.(apiError); ok {
+				level := "warn"
+				if e.Code >= 500 {
+					level = "error"
+				}
+				a.diagnose(level, "HTTP", "%s · HTTP %d %s · %s · %d ms", r.Pattern, e.Code, http.StatusText(e.Code), remote(r), time.Since(start).Milliseconds())
 				respond(w, e.Code, map[string]any{"error": e.Message})
 				return
 			}
+			a.diagnose("error", "HTTP", "%s · 内部异常 %T · %s", r.Pattern, x, remote(r))
 			log.Printf("request failed (%T) %s", x, debug.Stack())
 			respond(w, 500, map[string]string{"error": "服务内部错误"})
 		}
@@ -235,6 +243,9 @@ func (a *App) routes() {
 		respond(w, 200, map[string]any{"session": cookieValue(r, sessionName) != "", "brand": a.setting("brand", "DevPort"), "banner": a.setting("banner", ""), "oidc": a.oidc != nil})
 	})
 	if a.fleet != nil {
+		a.logs = &diagnostics{}
+		a.get("system/logs", a.systemLogs)
+		a.diagnose("info", "系统", "master 初始化完成 · %s · 构建并发 %d · 内置 TLS %t", a.cfg.Node, a.cfg.Workers, a.cfg.TLSCert != "")
 		a.slaveRoutes()
 	}
 	a.authRoutes()
@@ -256,9 +267,10 @@ func env(name, fallback string) string {
 	}
 	return fallback
 }
-func background(label string, fn func()) {
+func (a *App) background(label string, fn func()) {
 	defer func() {
 		if x := recover(); x != nil {
+			a.diagnose("error", "系统", "后台任务 %s 异常 %T", label, x)
 			log.Printf("%s failed (%T) %s", label, x, debug.Stack())
 		}
 	}()
@@ -279,11 +291,15 @@ func (a *App) serve(ctx context.Context) error {
 		return nil
 	}
 	server := &http.Server{Addr: a.cfg.Listen, Handler: a, ReadHeaderTimeout: 8 * time.Second, IdleTimeout: 90 * time.Second, MaxHeaderBytes: 64 << 10, BaseContext: func(net.Listener) context.Context { return ctx }}
+	if a.logs != nil {
+		server.ErrorLog = log.New(serverLog{a}, "", 0)
+	}
 	listener, err := net.Listen("tcp", a.cfg.Listen)
 	if err != nil {
 		return err
 	}
 	defer listener.Close()
+	a.diagnose("info", "系统", "开始监听 %s · 对外地址 %s", listener.Addr(), a.cfg.URL.Host)
 	a.startWorkers(ctx, &wg)
 	done := make(chan error, 1)
 	go func() {

@@ -181,7 +181,9 @@ func (a *App) deploySlave(w http.ResponseWriter, r *http.Request) {
 		}
 		q.event(i, "slave.deploy.request", cfg.Name, in.Host)
 	})
+	a.diagnose("info", "SSH", "%s · 开始部署 · %s:%d", cfg.Name, in.Host, in.Port)
 	if err := deploy.Run(r.Context(), in.Target, auth, cfg, false); err != nil {
+		a.diagnose("error", "SSH", "%s · 部署未完成 · %s", cfg.Name, err)
 		if errors.Is(err, deploy.ErrUnconfirmed) {
 			// Do not strand a VM that installed the new key before losing
 			// SSH. A first valid report still promotes its pending hash.
@@ -208,11 +210,13 @@ func (a *App) deploySlave(w http.ResponseWriter, r *http.Request) {
 	defer tick.Stop()
 	for {
 		if n, _ := a.fleet.get(cfg.Name); n.online() && match(n.hash, hash) {
+			a.diagnose("info", "SSH", "%s · 部署完成，节点已上线", cfg.Name)
 			respond(w, 200, map[string]any{"name": cfg.Name, "online": true, "resources": n.resources})
 			return
 		}
 		select {
 		case <-ctx.Done():
+			a.diagnose("warn", "SSH", "%s · 部署完成，尚未收到节点上线报告", cfg.Name)
 			respond(w, 202, map[string]any{"name": cfg.Name, "online": false})
 			return
 		case <-tick.C:
@@ -248,9 +252,11 @@ func (a *App) removeSlave(w http.ResponseWriter, r *http.Request) {
 			fail(400, err.Error())
 		}
 		if err := deploy.Run(r.Context(), *rec.SSH, auth, slave.Config{Instance: a.Instance, Name: name}, true); err != nil {
+			a.diagnose("error", "SSH", "%s · 卸载失败 · %s", name, err)
 			a.event(i, "slave.uninstall.failed", name, err.Error())
 			fail(502, err.Error())
 		}
+		a.diagnose("info", "SSH", "%s · 卸载完成", name)
 		action = "slave.uninstall"
 	}
 	a.write(func(q query) {

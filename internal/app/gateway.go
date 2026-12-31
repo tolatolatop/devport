@@ -160,7 +160,7 @@ func (a *App) watch(parent context.Context, id string, allowed func() bool, acti
 	ctx, cancel := context.WithCancel(parent)
 	go func() {
 		defer cancel()
-		background("stream", func() {
+		a.background("stream", func() {
 			tick := time.NewTicker(10 * time.Second)
 			defer tick.Stop()
 			for {

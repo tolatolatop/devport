@@ -23,6 +23,7 @@ import {
 } from './core.js'
 import { workspacePage, workspaceAction, filterItems, templatesPage, detailPage } from './workspaces.js'
 import { adminPage, adminAction } from './admin.js'
+import { logsPage } from './logs.js'
 import { slavesPage, slaveAction, startFeed, stopFeed } from './slaves.js'
 let generation = 0,
   timer,
@@ -103,6 +104,7 @@ const titles = {
   audit: '审计日志',
   policy: '运行策略',
   slaves: '计算节点',
+  logs: '系统日志',
   site: '站点设置',
   profile: '个人设置',
 }
@@ -119,6 +121,7 @@ function nav() {
     ['audit', 'scroll-text', can('audit.read')],
     ['系统'],
     ['slaves', 'server', S.me.admin && S.context.mode === 'master'],
+    ['logs', 'activity', S.me.admin && S.context.mode === 'master'],
     ['site', 'settings', S.me.admin],
     ['profile', 'user-round'],
   ]
@@ -190,15 +193,19 @@ async function refresh(silent = false) {
     const focus = document.activeElement?.id
     const pos = focus === 'search' ? $('#search').selectionStart : null
     document.title = `${titles[S.page]} · ${S.public.brand}`
-    let pageHTML
+    let pageHTML, logs
     if (S.page === 'workspaces') pageHTML = id ? await detailPage(id) : workspacePage()
     else if (S.page === 'templates') pageHTML = templatesPage()
     else if (S.page === 'slaves') pageHTML = await slavesPage()
-    else pageHTML = await adminPage(S.page)
+    else if (S.page === 'logs' && S.me.admin && ctx.mode === 'master') {
+      logs = await logsPage()
+      pageHTML = logs.html
+    } else pageHTML = await adminPage(S.page)
     if (ticket !== generation) return
     stopFeed()
     root.innerHTML = shell()
     $('#page').innerHTML = pageHTML
+    logs?.start()
     if (S.page === 'slaves') startFeed()
     if (pos != null && $('#search')) {
       $('#search').focus()
