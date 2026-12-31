@@ -28,11 +28,11 @@
 
 在已安装 Go、C 编译器、Make 和 gzip 的主机上运行 `make build`。主程序内嵌与本次构建架构一致的静态 Linux slave 和转发程序，SSH 安装无需在目标机器下载程序。独立的 `bin/devport-slave` 可用于手动接入。
 
-以下示例假设入口代理与 master 同机，已配置 `dev.example.com` 和 `*.apps.example.net` 的 DNS 与受信任 TLS 证书，两个域名均转发至回环地址 3170。替换为自己的地址。
+入口代理与 master 同机时，按[工作区应用子域名](operations.md#工作区应用子域名)配置 DNS、TLS 证书和反向代理。控制台和应用请求都转发到 master 的回环地址 3170 端口。将下方的 `<控制台域名>` 替换为实际主机名。若使用独立的应用域名，将 `DP_APP_HOST` 改为对应的域名后缀。
 
 ```sh
-export DP_URL=https://dev.example.com
-export DP_APP_HOST=apps.example.net
+export DP_URL='https://<控制台域名>'
+export DP_APP_HOST='<控制台域名>'
 export DP_DATA=/srv/devport-master
 ./bin/devport serve -mode master -listen 127.0.0.1:3170 -workers 8
 ```

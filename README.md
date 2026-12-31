@@ -35,10 +35,10 @@ make build
 
 ## 选择部署模式
 
-默认 `standalone` 在一台主机上管理工作区，兼容 `-mode all`。需要多台 VM 时，在独立的数据目录启动 master。以下命令适用于已配置 HTTPS 和 WebSocket 反向代理的入口。
+默认 `standalone` 在一台主机上管理工作区，兼容 `-mode all`。要通过控制台的子域名访问 DSH，请先[配置工作区应用子域名](docs/operations.md#工作区应用子域名)。需要多台 VM 时，在独立的数据目录启动 master。将下方的 `<控制台域名>` 替换为实际主机名。
 
 ```sh
-DP_URL=https://dev.example.com DP_APP_HOST=apps.example.net \
+DP_URL='https://<控制台域名>' DP_APP_HOST='<控制台域名>' \
   ./bin/devport serve -mode master -data ./master-data
 ```
 

@@ -65,10 +65,81 @@ MySQL 连接可设置 `timeout`、`readTimeout`、`writeTimeout` 等驱动参数
 ## 单机和远程访问
 
 - 单机直接执行 `make run`。本机浏览器需要支持 `*.localhost` 回环解析。通过 SSH 端口转发访问时，控制台和应用端口需一起可达。
-- 面向团队使用两套独立域名，例如 `DP_URL=https://dev.example.com` 和 `DP_APP_HOST=apps.example.net`。将 `dev.example.com` 与 `*.apps.example.net` 分别解析到入口，使用匹配的证书。不要在应用域名下部署管理页面或共享父域 Cookie。
+- 远程访问可将[工作区应用部署在控制台的子域名下](#工作区应用子域名)。面向互不信任的用户时，建议为应用使用独立的注册域名，不要在应用域名下部署管理页面或共享父域 Cookie。
 - 反向代理必须保留浏览器的 `Host` 与 `Origin`，转发 WebSocket Upgrade，请勿记录票据表单内容、认证头或 Cookie。控制面只记录直接连接地址，不信任任意来源的 `X-Forwarded-For`。代理部署时需要在入口实施按客户端的速率控制。
 - 访问控制台地址的 `/healthz` 检查数据库连通性，站点管理员通过 `/api/status` 查看区域引擎和节点。健康接口不会代替工作区端到端探测。
 - 一般 Web 模板需要镜像内存在 `/bin/sh`，指定在前台运行的命令和 HTTP 端口，容器里要能通过 `127.0.0.1` 访问该端口。应用须能处理代理改写后的回环 Host 与 Origin。
+
+### 工作区应用子域名
+
+DevPort 按工作区 ID 和端口自动生成应用地址。使用控制台域名作为应用后缀时，DSH 的地址为 `https://w<工作区ID>-3080.<控制台域名>`。无需为每个工作区单独添加 DNS 记录，也无需公开容器的 3080 端口。
+
+以下步骤适用于 Nginx 与单机 DevPort 或 master 同机、由 Nginx 在 443 端口提供 HTTPS 的部署。将 `<控制台域名>` 替换为完整主机名，不含协议、端口或路径。
+
+#### 1. 配置 DNS 和证书
+
+| DNS 名称 | 解析目标 |
+| --- | --- |
+| `<控制台域名>` | Nginx 入口地址 |
+| `*.<控制台域名>` | 同一入口地址 |
+
+用 A 记录指向 IPv4 地址，使用 IPv6 时添加 AAAA 记录。申请一张同时覆盖上面两个名称的 TLS 证书。仅覆盖控制台域名的证书无法用于工作区子域名，通配符证书也不会自动覆盖控制台域名本身。
+
+#### 2. 设置 DevPort 启动环境
+
+在启动 DevPort 的终端中执行以下命令。若由服务管理器启动，请将相同的变量写入服务环境配置并重启服务。
+
+```sh
+export DP_LISTEN=127.0.0.1:3170
+export DP_APP_HOST='<控制台域名>'
+export DP_URL='https://<控制台域名>'
+```
+
+`DP_APP_HOST` 中不要填写 `*.`。首次单机部署在项目根目录执行 `make run`，集群部署按[启动 master](cluster.md#1-启动-master)操作。已有部署保留原来的模式和数据目录，检查启动参数中的 `-url`、`-app-host` 和 `-listen` 是否覆盖了环境变量。
+
+#### 3. 配置 Nginx
+
+将以下配置放在 Nginx 的 `http` 块内或该块引入的配置文件中，替换域名、证书链和私钥路径。保留原始 `Host` 和 `Origin`，让 DevPort 区分控制台与应用，并校验来自浏览器的请求。
+
+```nginx
+map $http_upgrade $devport_connection_upgrade {
+    default upgrade;
+    ''      close;
+}
+
+server {
+    listen 443 ssl;
+    server_name <控制台域名> *.<控制台域名>;
+
+    ssl_certificate     <证书链绝对路径>;
+    ssl_certificate_key <私钥绝对路径>;
+
+    location / {
+        proxy_pass http://127.0.0.1:3170;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header Origin $http_origin;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection $devport_connection_upgrade;
+        proxy_read_timeout 3600s;
+        proxy_buffering off;
+    }
+}
+```
+
+使用 IPv6 时在 `server` 块内增加 `listen [::]:443 ssl;`。执行 `sudo nginx -t && sudo nginx -s reload` 检查配置并重新加载。
+
+#### 4. 验证访问
+
+在设置了上述环境变量的终端中检查控制台与通配子域名的解析结果，再请求控制台健康接口。
+
+```sh
+dig +short "$DP_APP_HOST"
+dig +short "w$(openssl rand -hex 12)-3080.$DP_APP_HOST"
+curl -fsS "$DP_URL/healthz"
+```
+
+两次查询都应解析到入口地址。健康检查成功后，登录控制台，启动 DSH 工作区并点击「打开应用」。确认浏览器跳转到该工作区的子域名并正常加载 DSH。直接访问未授权的应用地址会收到 401，请从控制台重新打开应用以获取访问票据。
 
 ## 多实例和构建节点
 
