@@ -2,6 +2,9 @@ package slave
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -88,9 +91,31 @@ func (c Config) headers() http.Header {
 	return h
 }
 
-var httpClient = &http.Client{
-	Timeout:       12 * time.Second,
-	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+//go:embed master-ca.pem
+var masterCA []byte
+
+type masterClient struct {
+	*http.Client
+}
+
+func newMasterClient(bundle []byte) (*masterClient, error) {
+	client := &http.Client{
+		Timeout:       12 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	if len(bundle) != 0 {
+		roots, err := x509.SystemCertPool()
+		if err != nil {
+			return nil, fmt.Errorf("读取系统证书失败: %w", err)
+		}
+		if !roots.AppendCertsFromPEM(bundle) {
+			return nil, errors.New("内嵌 master 证书无效")
+		}
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.TLSClientConfig = &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}
+		client.Transport = transport
+	}
+	return &masterClient{client}, nil
 }
 
 var (
@@ -112,6 +137,10 @@ func Run(ctx context.Context, c Config, check bool) error {
 	if err != nil {
 		return err
 	}
+	client, err := newMasterClient(masterCA)
+	if err != nil {
+		return err
+	}
 	if check {
 		probe, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
@@ -123,7 +152,7 @@ func Run(ctx context.Context, c Config, check bool) error {
 			return err
 		}
 		r.Header = c.headers()
-		res, err := httpClient.Do(r)
+		res, err := client.Do(r)
 		if err != nil {
 			return ErrMasterCheck
 		}
@@ -133,20 +162,20 @@ func Run(ctx context.Context, c Config, check bool) error {
 		}
 		// Verify the actual Upgrade route as well, without displacing a live
 		// agent during a rolling update.
-		ws, err := dial(ctx, c, true)
+		ws, err := client.dial(ctx, c, true)
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrUpgradeCheck, err)
 		}
 		return ws.CloseNow()
 	}
-	return run(ctx, c, e)
+	return client.run(ctx, c, e)
 }
 
-func run(ctx context.Context, c Config, e engine.Runtime) error {
+func (client *masterClient) run(ctx context.Context, c Config, e engine.Runtime) error {
 	retry := time.Second
 	for ctx.Err() == nil {
 		start := time.Now()
-		err := connect(ctx, c, e)
+		err := client.connect(ctx, c, e)
 		if ctx.Err() != nil {
 			break
 		}
@@ -164,13 +193,13 @@ func run(ctx context.Context, c Config, e engine.Runtime) error {
 	return nil
 }
 
-func dial(ctx context.Context, c Config, probe bool) (*websocket.Conn, error) {
+func (client *masterClient) dial(ctx context.Context, c Config, probe bool) (*websocket.Conn, error) {
 	h := c.headers()
 	if probe {
 		h.Set("X-DevPort-Probe", "1")
 	}
 	ws, res, err := websocket.Dial(ctx, c.endpoint("connect"), &websocket.DialOptions{
-		HTTPClient: httpClient, HTTPHeader: h, Subprotocols: []string{Protocol},
+		HTTPClient: client.Client, HTTPHeader: h, Subprotocols: []string{Protocol},
 	})
 	if err != nil {
 		if res != nil {
@@ -185,8 +214,8 @@ func dial(ctx context.Context, c Config, probe bool) (*websocket.Conn, error) {
 	return ws, nil
 }
 
-func connect(ctx context.Context, c Config, e engine.Runtime) error {
-	ws, err := dial(ctx, c, false)
+func (client *masterClient) connect(ctx context.Context, c Config, e engine.Runtime) error {
+	ws, err := client.dial(ctx, c, false)
 	if err != nil {
 		return err
 	}

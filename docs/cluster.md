@@ -38,9 +38,21 @@ export DP_DATA=/srv/devport-master
 ```
 
 - 保留 `Host`、`Origin`、`Authorization`、`X-DevPort-Instance`、`X-DevPort-Probe` 和 `Sec-WebSocket-Protocol`，转发 HTTP/1.1 WebSocket Upgrade。控制接口和 SSH 部署请求建议留出至少 120 秒。禁止记录请求体、认证头和 Cookie。
-- 也可用 `-listen 0.0.0.0:8443 -cert /path/fullchain.pem -key /path/private.key` 直接提供 TLS，公开地址及应用域名后缀需带上 `:8443`。确保证书覆盖相应域名，所有 VM 信任签发 CA。
+- 也可用 `-listen 0.0.0.0:8443 -cert /path/fullchain.pem -key /path/private.key` 直接提供 TLS，公开地址及应用域名后缀需带上 `:8443`。确保证书覆盖相应域名，所有 slave 信任签发 CA。
 - 本机试用可用 `./bin/devport serve -mode master -data ./master-data`，此时地址默认为 `http://127.0.0.1:3170`。仅回环地址允许明文传输节点凭据。远程 VM 的 `127.0.0.1` 指向它自己，部署到其他主机请使用 VM 能访问的 HTTPS 地址。
 - 首次登录使用 `admin` 和 `DP_DATA/admin_password` 中的初始密码，也可在初始化时提供 `DP_ADMIN_PASSWORD`。`-workers` 控制同时执行的构建任务数量，默认 3，范围 1 至 64。它不会限制连接的 slave 数量。
+
+### 为 slave 内嵌信任证书
+
+如果 master 或入口代理使用私有 CA，且 VM 系统尚未信任它，可在构建时指定 CA 的公开证书。使用自签名服务端证书时，也可直接指定该证书。
+
+```sh
+make build SLAVE_CA=/path/to/master-ca.pem
+```
+
+文件可包含多个 PEM 格式的 `CERTIFICATE` 块。空文件、格式错误或混入私钥都会导致构建失败。slave 在系统信任库基础上追加这些证书，用于 HTTPS 预检、WebSocket 握手和重连，仍会校验有效期和地址中的主机名。master 的 TLS 私钥应仅保存在 TLS 服务端。
+
+独立的 `bin/devport-slave` 和 `bin/devport` 内嵌的 SSH 部署包都会更新。已有节点需要重新部署。轮换 CA 时可先同时内嵌新旧 CA，更新节点后再切换服务端证书。省略 `SLAVE_CA` 且未设置同名环境变量时，构建恢复为仅使用系统信任库，无需 `make clean`。
 
 ## 2. 通过 SSH 安装
 

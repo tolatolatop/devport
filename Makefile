@@ -2,6 +2,8 @@ GO ?= $(shell command -v go 2>/dev/null || echo $(HOME)/go-sdk/go/bin/go)
 ARCH := $(shell $(GO) env GOARCH)
 RELAY := internal/engine/assets/relay.gz
 SLAVE := internal/deploy/assets/slave.gz
+SLAVE_CA_FILE := internal/slave/master-ca.pem
+export SLAVE_CA
 SLAVE_SRC := $(wildcard cmd/slave/*.go internal/slave/*.go internal/engine/*.go internal/engine/assets/*.yml)
 .PHONY: all build test check run integration clean
 all: build
@@ -13,7 +15,18 @@ $(RELAY): $(wildcard cmd/relay/*.go) go.mod go.sum Makefile
 	gzip -cn9 $@.bin >$@.tmp && mv $@.tmp $@
 	rm -f $@.bin
 
-bin/devport-slave: $(RELAY) $(SLAVE_SRC) go.mod go.sum Makefile
+# Recheck the contents even when switching paths or removing SLAVE_CA.
+.PHONY: FORCE
+FORCE:
+
+$(SLAVE_CA_FILE): FORCE
+	@set -eu; trap 'rm -f "$@.tmp"' EXIT; \
+	if [ -n "$$SLAVE_CA" ]; then \
+		$(GO) run ./internal/buildca "$$SLAVE_CA" > "$@.tmp"; \
+	else : > "$@.tmp"; fi; \
+	cmp -s "$@.tmp" "$@" || mv "$@.tmp" "$@"
+
+bin/devport-slave: $(RELAY) $(SLAVE_CA_FILE) $(SLAVE_SRC) go.mod go.sum Makefile
 	CGO_ENABLED=0 GOOS=linux GOARCH=$(ARCH) $(GO) build -buildvcs=false -trimpath -ldflags="-s -w" -o $@ ./cmd/slave
 
 $(SLAVE): bin/devport-slave
@@ -36,7 +49,7 @@ integration: $(SLAVE)
 	DP_TEST_DOCKER=1 $(GO) test -v -count=1 -run Docker ./...
 
 clean:
-	rm -f bin/devport bin/devport-slave bin/api-flow.test $(RELAY) $(SLAVE)
+	rm -f bin/devport bin/devport-slave bin/api-flow.test $(RELAY) $(SLAVE) $(SLAVE_CA_FILE)
 
 .PHONY: postgres-test mysql-test
 postgres-test mysql-test: $(SLAVE)

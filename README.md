@@ -22,7 +22,7 @@ make build
 3. 登录后在「个人设置」更改密码，妥善保管或清理初始密码文件。新建工作区时选择本机已有镜像的模板。
 4. 点击「终端」进入容器。使用 DSH 模板时点击「打开应用」，平台在服务端完成 DSH 原生登录，浏览器地址不包含 DSH 启动令牌。
 
-**请用 `make build` 编译。** 构建会生成 `bin/devport` 和 `bin/devport-slave`。直接从干净源码执行 `go build .` 会缺少转发程序和 SSH 部署资源。
+**请用 `make build` 编译。** 构建会生成 `bin/devport` 和 `bin/devport-slave`。若 master 使用私有 CA，可用 `make build SLAVE_CA=/path/to/ca.pem` 将公开证书打入 slave，详见[部署指南](docs/cluster.md#为-slave-内嵌信任证书)。直接从干净源码执行 `go build .` 会缺少转发程序和 SSH 部署资源。
 
 | 内置模板 | 本地镜像 | 默认资源 | 持久化 |
 | --- | --- | --- | --- |
